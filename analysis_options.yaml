@@ -10,3 +10,5 @@ linter:
     - no_raw_types
     - public_member_api_docs
     - omit_local_variable_types
+    - unawaited_futures
+    - discarded_futures
