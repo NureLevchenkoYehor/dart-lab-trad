@@ -8,6 +8,9 @@ const _recentReleaseDaysThreshold = 1200;
 /// The simulated latency of each operation in the timing comparison.
 const _slowOperationLatency = Duration(milliseconds: 500);
 
+/// An identifier that no track in the sample data has.
+const _missingTrackId = 'missing:track';
+
 /// Default sample artist for report generation and filtering.
 const _targetArtist = 'Frizk';
 
@@ -307,8 +310,37 @@ Future<void> _demoSequentialVsConcurrent(List<Track> tracks) async {
   print('Future.wait: ${stopwatch.elapsedMilliseconds} ms');
 }
 
+/// Makes one of three concurrent operations fail and handles the failure
+/// with [Future.wait] and with the `.wait` extension.
+Future<void> _demoGroupErrors(List<Track> tracks) async {
+  print('\n--- 14. Errors in a group of operations ---');
+  final repository = AsyncRepository<Track>();
+  await repository.save(tracks[0]);
+  await repository.save(tracks[1]);
+  final ids = [tracks[0].id, _missingTrackId, tracks[1].id];
+
+  try {
+    await Future.wait([for (final id in ids) repository.loadOrThrow(id)]);
+  } on EntityNotFoundException catch (e) {
+    print('Future.wait threw: $e');
+    print('Results of the operations that succeeded are not available.');
+  }
+
+  try {
+    await [for (final id in ids) repository.loadOrThrow(id)].wait;
+  } on ParallelWaitError<List<Track?>, List<AsyncError?>> catch (e) {
+    print('.wait threw ParallelWaitError');
+    for (var i = 0; i < ids.length; i++) {
+      final value = e.values[i]?.trackName;
+      final error = e.errors[i]?.error;
+      print('  [$i] id="${ids[i]}" value: $value, error: $error');
+    }
+  }
+}
+
 Future<void> main() async {
   final validTracks = _runModelDemo();
   await _demoForgottenAwait(validTracks);
   await _demoSequentialVsConcurrent(validTracks);
+  await _demoGroupErrors(validTracks);
 }
