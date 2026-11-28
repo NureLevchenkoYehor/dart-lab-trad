@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:trad/core.dart';
 
 /// The number of days used for filtering recently released tracks.
 const _recentReleaseDaysThreshold = 1200;
+
+/// The simulated latency of each operation in the timing comparison.
+const _slowOperationLatency = Duration(milliseconds: 500);
 
 /// Default sample artist for report generation and filtering.
 const _targetArtist = 'Frizk';
@@ -38,7 +43,8 @@ const sampleTrackCsvRows = [
   '"乙女の祈り","ユートピア","Chihiro Yamanaka",2018-06-20,256360',
 ];
 
-void main() {
+/// Runs the Laboratory Work 2 demonstrations and returns the valid tracks.
+List<Track> _runModelDemo() {
   print('\n--- 1. CSV Parsing & Domain Validation ---');
   final entries = sampleTrackCsvRows.map(Track.tryFromCsv).toList();
 
@@ -245,4 +251,64 @@ void main() {
     final releaseDate = t.releaseDate.toIsoDateOnly();
     print('- [${t.albumName}] ${t.trackName} | ${censorDate(releaseDate)}');
   }
+
+  return validTracks;
+}
+
+/// Shows what changes when an asynchronous call is made without `await`.
+Future<void> _demoForgottenAwait(List<Track> tracks) async {
+  print('\n--- 12. Forgotten await ---');
+  final repository = AsyncRepository<Track>();
+  final first = tracks[0];
+  final second = tracks[1];
+  final stopwatch = Stopwatch()..start();
+
+  print('[with await] before save: ${stopwatch.elapsedMilliseconds} ms');
+  await repository.save(first);
+  print('[with await] after save: ${stopwatch.elapsedMilliseconds} ms');
+  final loaded = await repository.load(first.id);
+  print('[with await] load result: ${loaded?.trackName}');
+
+  stopwatch.reset();
+  print('[no await] before save: ${stopwatch.elapsedMilliseconds} ms');
+  // The await is left out on purpose. `unawaited` marks this for the
+  // `unawaited_futures` lint, which would otherwise flag the call.
+  unawaited(
+    repository.save(second).then((_) {
+      print(
+        '[no await] save actually finished: '
+        '${stopwatch.elapsedMilliseconds} ms',
+      );
+    }),
+  );
+  print('[no await] after save: ${stopwatch.elapsedMilliseconds} ms');
+  final pending = repository.load(second.id);
+  print('[no await] load result: ${pending.toString()}');
+  await pending;
+}
+
+/// Compares three 500 ms operations run one after another and concurrently.
+Future<void> _demoSequentialVsConcurrent(List<Track> tracks) async {
+  print('\n--- 13. Sequential vs concurrent execution ---');
+  final repository = AsyncRepository<Track>(latency: _slowOperationLatency);
+  final ids = [for (final track in tracks.take(3)) track.id];
+  for (final track in tracks.take(3)) {
+    await repository.save(track);
+  }
+
+  final stopwatch = Stopwatch()..start();
+  for (final id in ids) {
+    await repository.load(id);
+  }
+  print('Sequential awaits: ${stopwatch.elapsedMilliseconds} ms');
+
+  stopwatch.reset();
+  await Future.wait([for (final id in ids) repository.load(id)]);
+  print('Future.wait: ${stopwatch.elapsedMilliseconds} ms');
+}
+
+Future<void> main() async {
+  final validTracks = _runModelDemo();
+  await _demoForgottenAwait(validTracks);
+  await _demoSequentialVsConcurrent(validTracks);
 }
