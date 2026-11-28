@@ -338,9 +338,42 @@ Future<void> _demoGroupErrors(List<Track> tracks) async {
   }
 }
 
+/// Shows that `try`/`catch` around a call without `await` does not catch
+/// the error the call produces.
+Future<void> _demoUncaughtAsyncError() async {
+  print('\n--- 15. Uncaught asynchronous error ---');
+  final repository = AsyncRepository<Track>();
+
+  try {
+    await repository.loadOrThrow(_missingTrackId);
+  } on EntityNotFoundException catch (e) {
+    print('[with await] caught by try/catch: $e');
+  }
+
+  final errorReported = Completer<void>();
+  runZonedGuarded(
+    () {
+      try {
+        // The await is left out on purpose; see the comment in
+        // `_demoForgottenAwait`.
+        unawaited(repository.loadOrThrow(_missingTrackId));
+      } on EntityNotFoundException catch (e) {
+        print('[no await] caught by try/catch: $e');
+      }
+      print('[no await] try/catch finished without catching anything');
+    },
+    (error, stackTrace) {
+      print('[no await] error reached the zone handler: $error');
+      errorReported.complete();
+    },
+  );
+  await errorReported.future;
+}
+
 Future<void> main() async {
   final validTracks = _runModelDemo();
   await _demoForgottenAwait(validTracks);
   await _demoSequentialVsConcurrent(validTracks);
   await _demoGroupErrors(validTracks);
+  await _demoUncaughtAsyncError();
 }
