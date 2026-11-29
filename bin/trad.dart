@@ -11,6 +11,10 @@ const _slowOperationLatency = Duration(milliseconds: 500);
 /// An identifier that no track in the sample data has.
 const _missingTrackId = 'missing:track';
 
+/// How long the lazy stream demo waits between creating a stream and
+/// listening to it.
+const _lazinessCheckDelay = Duration(milliseconds: 200);
+
 /// Default sample artist for report generation and filtering.
 const _targetArtist = 'Frizk';
 
@@ -370,10 +374,33 @@ Future<void> _demoUncaughtAsyncError() async {
   await errorReported.future;
 }
 
+/// Consumes the lazy `async*` generator [AsyncRepository.watchAll] with
+/// `await for`.
+Future<void> _demoLazyGenerator(List<Track> tracks) async {
+  print('\n--- 16. async* generator and await for ---');
+  final repository = AsyncRepository<Track>(
+    latency: Duration.zero,
+    log: (message) => print('[log] $message'),
+  );
+  for (final track in tracks.take(3)) {
+    await repository.save(track);
+  }
+
+  final stream = repository.watchAll();
+  print('Stream created, not listened to yet');
+  await Future<void>.delayed(_lazinessCheckDelay);
+  print('Listening with await for');
+  await for (final track in stream) {
+    print('- ${track.trackName}');
+  }
+  print('Stream closed');
+}
+
 Future<void> main() async {
   final validTracks = _runModelDemo();
   await _demoForgottenAwait(validTracks);
   await _demoSequentialVsConcurrent(validTracks);
   await _demoGroupErrors(validTracks);
   await _demoUncaughtAsyncError();
+  await _demoLazyGenerator(validTracks);
 }

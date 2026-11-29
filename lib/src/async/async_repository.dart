@@ -5,6 +5,10 @@ import 'package:trad/src/models/repository.dart';
 /// The default simulated delay of a single storage operation.
 const defaultRepositoryLatency = Duration(milliseconds: 300);
 
+/// The default interval between entities emitted by
+/// [AsyncRepository.watchAll].
+const defaultWatchInterval = Duration(milliseconds: 100);
+
 /// An asynchronous repository of [Identifiable] entities.
 ///
 /// Simulates a slow data source (a file or a network service) by delaying
@@ -13,11 +17,25 @@ const defaultRepositoryLatency = Duration(milliseconds: 300);
 class AsyncRepository<T extends Identifiable> {
   /// Creates a repository whose operations each take [latency] to complete.
   ///
-  /// Pass [Duration.zero] in tests to avoid real waiting.
-  AsyncRepository({this.latency = defaultRepositoryLatency});
+  /// [watchInterval] is the delay before each entity emitted by [watchAll].
+  /// Pass [Duration.zero] for both in tests to avoid real waiting.
+  ///
+  /// If [log] is given, the repository reports diagnostic messages to it,
+  /// such as the moment the body of [watchAll] starts running.
+  AsyncRepository({
+    this.latency = defaultRepositoryLatency,
+    this.watchInterval = defaultWatchInterval,
+    this.log,
+  });
 
   /// The simulated delay applied to every operation.
   final Duration latency;
+
+  /// The delay before each entity emitted by [watchAll].
+  final Duration watchInterval;
+
+  /// Receives diagnostic messages, if given.
+  final void Function(String message)? log;
 
   final Repository<T> _store = Repository<T>();
 
@@ -57,6 +75,19 @@ class AsyncRepository<T extends Identifiable> {
   Future<bool> delete(String id) async {
     await _simulateLatency();
     return _store.remove(id);
+  }
+
+  /// Emits the stored entities one by one, as if they arrived from a slow
+  /// source, waiting [watchInterval] before each one.
+  ///
+  /// The stream is lazy: nothing runs until it is listened to. It emits the
+  /// entities stored at the moment it starts and then closes.
+  Stream<T> watchAll() async* {
+    log?.call('watchAll: generator body started');
+    for (final item in _store.getAll()) {
+      await Future<void>.delayed(watchInterval);
+      yield item;
+    }
   }
 
   Future<void> _simulateLatency() => Future<void>.delayed(latency);
