@@ -396,6 +396,28 @@ Future<void> _demoLazyGenerator(List<Track> tracks) async {
   print('Stream closed');
 }
 
+/// Shows that a single-subscription [StreamController] buffers events added
+/// before anyone listens, and cancels the subscription explicitly.
+Future<void> _demoChangeEvents(List<Track> tracks) async {
+  print('\n--- 17. StreamController events and StreamSubscription ---');
+  final repository = AsyncRepository<Track>(latency: Duration.zero);
+  await repository.save(tracks[0]);
+  await repository.save(tracks[0]);
+  await repository.delete(tracks[0].id);
+  print('Three changes made before anyone listened');
+
+  final subscription = repository.changes.listen(
+    (event) => print('- received $event'),
+  );
+  await repository.save(tracks[1]);
+  await Future<void>.delayed(Duration.zero);
+
+  await subscription.cancel();
+  print('Subscription cancelled');
+  await repository.save(tracks[2]);
+  print('The change made after cancel was not received');
+}
+
 Future<void> main() async {
   final validTracks = _runModelDemo();
   await _demoForgottenAwait(validTracks);
@@ -403,4 +425,5 @@ Future<void> main() async {
   await _demoGroupErrors(validTracks);
   await _demoUncaughtAsyncError();
   await _demoLazyGenerator(validTracks);
+  await _demoChangeEvents(validTracks);
 }

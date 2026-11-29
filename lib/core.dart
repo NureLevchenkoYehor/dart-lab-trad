@@ -4,6 +4,7 @@ import 'package:trad/src/processing.dart';
 
 export 'package:trad/src/async/async_repository.dart';
 export 'package:trad/src/async/exceptions.dart';
+export 'package:trad/src/async/repository_events.dart';
 export 'package:trad/src/csv_parsing.dart';
 export 'package:trad/src/models/album.dart';
 export 'package:trad/src/models/audio_item.dart';
