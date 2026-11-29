@@ -15,6 +15,16 @@ const _missingTrackId = 'missing:track';
 /// listening to it.
 const _lazinessCheckDelay = Duration(milliseconds: 200);
 
+/// How many sample rows the stream error demo parses; rows 5 and 7 among
+/// them are corrupted.
+const _rowsWithErrorsCount = 8;
+
+/// The shortest track the pipeline demo keeps.
+const _longTrackThreshold = Duration(minutes: 3);
+
+/// How many tracks the pipeline demo takes.
+const _pipelineLimit = 3;
+
 /// Default sample artist for report generation and filtering.
 const _targetArtist = 'Frizk';
 
@@ -418,6 +428,87 @@ Future<void> _demoChangeEvents(List<Track> tracks) async {
   print('The change made after cancel was not received');
 }
 
+/// Returns a short description of a stream [error] for the demo output.
+String _describeError(Object error) =>
+    error is FormatException ? error.message : '$error';
+
+/// Compares how `await for` and `listen` with `cancelOnError: false` react
+/// to an error in the middle of a stream.
+Future<void> _demoStreamErrors() async {
+  print('\n--- 18. Error in the middle of a stream ---');
+  final rows = sampleTrackCsvRows.take(_rowsWithErrorsCount);
+
+  print('[await for]');
+  try {
+    await for (final track in parseTrackRows(Stream.fromIterable(rows))) {
+      print('- ${track.trackName}');
+    }
+  } on FormatException catch (e) {
+    print('loop stopped by error: ${e.message}');
+  }
+
+  print('[listen, cancelOnError: false]');
+  final done = Completer<void>();
+  final subscription = parseTrackRows(Stream.fromIterable(rows)).listen(
+    (track) => print('- ${track.trackName}'),
+    onError: (Object error) => print('error: ${_describeError(error)}'),
+    onDone: done.complete,
+    cancelOnError: false,
+  );
+  await done.future;
+  await subscription.cancel();
+}
+
+/// Subscribes twice to a single-subscription stream and to a broadcast one.
+Future<void> _demoBroadcast(List<Track> tracks) async {
+  print('\n--- 19. Single-subscription vs broadcast stream ---');
+  final single = AsyncRepository<Track>(latency: Duration.zero);
+  final first = single.changes.listen((_) {});
+  try {
+    final second = single.changes.listen((_) {});
+    await second.cancel();
+  } on StateError catch (e) {
+    print('[single] second listen failed: $e');
+  }
+  await first.cancel();
+
+  final shared = AsyncRepository<Track>(latency: Duration.zero);
+  final broadcast = shared.changes.asBroadcastStream(
+    onCancel: (subscription) => subscription.cancel(),
+  );
+  final listenerA = broadcast.listen((event) => print('[broadcast A] $event'));
+  final listenerB = broadcast.listen((event) => print('[broadcast B] $event'));
+  await shared.save(tracks[0]);
+  await Future<void>.delayed(Duration.zero);
+  await listenerA.cancel();
+  await listenerB.cancel();
+}
+
+/// Runs the `where`/`map`/`take` pipeline over repository change events.
+Future<void> _demoPipeline(List<Track> tracks) async {
+  print('\n--- 20. Stream transformation pipeline ---');
+  final repository = AsyncRepository<Track>(latency: Duration.zero);
+  final summaries = addedTrackSummaries(
+    repository.changes,
+    minDuration: _longTrackThreshold,
+    limit: _pipelineLimit,
+  ).toList();
+
+  for (final track in tracks) {
+    await repository.save(track);
+  }
+  await repository.save(tracks[0]);
+  await repository.delete(tracks[1].id);
+  print(
+    'Changes made: ${tracks.length} additions, 1 update, 1 removal; '
+    'keeping additions of at least ${_longTrackThreshold.inMinutes} min, '
+    'first $_pipelineLimit',
+  );
+  for (final summary in await summaries) {
+    print('- $summary');
+  }
+}
+
 Future<void> main() async {
   final validTracks = _runModelDemo();
   await _demoForgottenAwait(validTracks);
@@ -426,4 +517,7 @@ Future<void> main() async {
   await _demoUncaughtAsyncError();
   await _demoLazyGenerator(validTracks);
   await _demoChangeEvents(validTracks);
+  await _demoStreamErrors();
+  await _demoBroadcast(validTracks);
+  await _demoPipeline(validTracks);
 }
