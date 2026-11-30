@@ -1,0 +1,19 @@
+university = "ХНУРЕ"
+faculty = "комп'ютерних наук"
+subject = "Програмування мовою Dart"
+type = "ЛБ"
+number = 3
+title = "Асинхронна та паралельна обробка даних"
+
+[[authors]]
+name = "Левченко Є. Д."
+edu-program = "ПЗПІ"
+course = 4
+semester = 7
+group = "23-1"
+gender = "m"
+
+[[mentors]]
+name = "Баличев М. Д."
+degree = "Асистент катедри ПІ"
+gender = "m"

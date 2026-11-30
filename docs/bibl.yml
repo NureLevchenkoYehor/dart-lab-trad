@@ -1,0 +1,23 @@
+repo:
+  type: Web
+  title: "Левченко Є. dart-lab-trad (branch: lab-3) : репозиторій вихідного коду"
+  author: GitHub
+  url:
+    value: https://github.com/NureLevchenkoYehor/dart-lab-trad/tree/lab-3
+    date: 2026-11-30
+
+dart_language:
+  type: Web
+  title: The Dart language
+  author: Dart Documentation
+  url:
+    value: https://dart.dev/language
+    date: 2026-11-30
+
+effective_dart:
+  type: Web
+  title: Effective Dart
+  author: Dart Documentation
+  url:
+    value: https://dart.dev/effective-dart
+    date: 2026-11-30
