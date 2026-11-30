@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 
 import 'package:trad/core.dart';
 
@@ -24,6 +25,21 @@ const _longTrackThreshold = Duration(minutes: 3);
 
 /// How many tracks the pipeline demo takes.
 const _pipelineLimit = 3;
+
+/// How many plays the isolate demo simulates.
+const _simulatedPlayCount = 40000000;
+
+/// How many isolates the parallel run splits the simulation between.
+const _parallelIsolateCount = 4;
+
+/// How often the timer that checks the main isolate's responsiveness ticks.
+const _responsivenessTick = Duration(milliseconds: 100);
+
+/// The value the main isolate gives [_globalCounter] in the isolate demo.
+const _mainIsolateCounterValue = 10;
+
+/// A global variable that the isolate demo changes inside another isolate.
+var _globalCounter = 0;
 
 /// Default sample artist for report generation and filtering.
 const _targetArtist = 'Frizk';
@@ -509,6 +525,78 @@ Future<void> _demoPipeline(List<Track> tracks) async {
   }
 }
 
+/// Runs [compute], printing how long it took and how many times a periodic
+/// timer fired meanwhile, which shows whether the main isolate stayed
+/// responsive.
+Future<T> _measure<T>(String label, FutureOr<T> Function() compute) async {
+  var ticks = 0;
+  final timer = Timer.periodic(_responsivenessTick, (_) => ticks++);
+  final stopwatch = Stopwatch()..start();
+  final result = await compute();
+  stopwatch.stop();
+  timer.cancel();
+  print(
+    '$label: ${stopwatch.elapsedMilliseconds} ms, '
+    'timer ticks meanwhile: $ticks',
+  );
+  return result;
+}
+
+/// Returns the total number of plays in [listening].
+int _totalPlays(Map<MusicGenre, GenreListening> listening) =>
+    listening.values.fold(0, (sum, stats) => sum + stats.plays);
+
+/// Times the heavy simulation in the main isolate, in one isolate and split
+/// between several isolates.
+Future<void> _demoIsolate() async {
+  print('\n--- 21. Heavy computation in an isolate ---');
+  print('Simulating $_simulatedPlayCount plays');
+
+  final inMain = await _measure(
+    'Main isolate',
+    () => simulateListening(_simulatedPlayCount),
+  );
+  final inIsolate = await _measure(
+    'Isolate.run',
+    () => Isolate.run(() => simulateListening(_simulatedPlayCount)),
+  );
+  final sameResult = MusicGenre.values.every(
+    (genre) => inMain[genre] == inIsolate[genre],
+  );
+  print('Both runs give the same result: $sameResult');
+
+  const playsPerIsolate = _simulatedPlayCount ~/ _parallelIsolateCount;
+  final inParallel = await _measure(
+    '$_parallelIsolateCount isolates in parallel',
+    () async => mergeListening(
+      await Future.wait([
+        for (var seed = 0; seed < _parallelIsolateCount; seed++)
+          Isolate.run(() => simulateListening(playsPerIsolate, seed: seed)),
+      ]),
+    ),
+  );
+  print('Plays counted by the parallel run: ${_totalPlays(inParallel)}');
+}
+
+/// Changes a global variable inside [Isolate.run] and shows that the main
+/// isolate does not see the change.
+Future<void> _demoIsolateMemory() async {
+  print('\n--- 22. Global variable inside Isolate.run ---');
+  _globalCounter = _mainIsolateCounterValue;
+  print('Main isolate sets the counter to $_globalCounter');
+
+  final inIsolate = await Isolate.run(() {
+    final before = _globalCounter;
+    _globalCounter++;
+    return (before: before, after: _globalCounter);
+  });
+  print(
+    'Inside Isolate.run the counter was ${inIsolate.before} '
+    'and became ${inIsolate.after}',
+  );
+  print('Main isolate after Isolate.run: $_globalCounter');
+}
+
 Future<void> main() async {
   final validTracks = _runModelDemo();
   await _demoForgottenAwait(validTracks);
@@ -520,4 +608,6 @@ Future<void> main() async {
   await _demoStreamErrors();
   await _demoBroadcast(validTracks);
   await _demoPipeline(validTracks);
+  await _demoIsolate();
+  await _demoIsolateMemory();
 }
