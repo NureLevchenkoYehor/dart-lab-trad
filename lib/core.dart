@@ -2,6 +2,7 @@ import 'package:trad/src/models/extensions.dart';
 import 'package:trad/src/models/track.dart';
 import 'package:trad/src/processing.dart';
 
+export 'package:trad/src/analytics.dart';
 export 'package:trad/src/async/async_repository.dart';
 export 'package:trad/src/async/exceptions.dart';
 export 'package:trad/src/async/pipelines.dart';
