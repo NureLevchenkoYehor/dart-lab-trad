@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import 'package:trad/core.dart';
+import 'package:trad/trad.dart';
 
 Track _track(String id, {String name = 'Bitrate'}) => Track.create(
   id: id,

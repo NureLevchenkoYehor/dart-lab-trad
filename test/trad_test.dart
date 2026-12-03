@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import 'package:trad/core.dart';
+import 'package:trad/trad.dart';
 
 void main() {
   group('Track model & constructors', () {

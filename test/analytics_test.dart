@@ -1,7 +1,7 @@
 import 'dart:isolate';
 
 import 'package:test/test.dart';
-import 'package:trad/core.dart';
+import 'package:trad/trad.dart';
 
 /// A play count small enough to keep the tests fast.
 const _playCount = 10000;

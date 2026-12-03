@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:trad/core.dart';
+import 'package:trad/trad.dart';
 
 /// The number of days used for filtering recently released tracks.
 const _recentReleaseDaysThreshold = 1200;

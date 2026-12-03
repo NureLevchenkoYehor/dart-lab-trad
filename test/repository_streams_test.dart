@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import 'package:trad/core.dart';
+import 'package:trad/trad.dart';
 
 Track _track(String id, {Duration duration = const Duration(minutes: 3)}) =>
     Track.create(
