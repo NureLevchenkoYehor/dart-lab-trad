@@ -1,5 +1,180 @@
 # Trad
 
+## Лабораторна робота №4. Модульний застосунок: файли, мережа, тестування, HTTP-сервіс
+
+### Структура пакета
+
+Проєкт перебудовано за домовленостями пакета Dart. До цієї роботи `bin/trad.dart` 
+містив понад 600 рядків: демонстрації ЛБ2 і ЛБ3 разом зі зразковими даними. Код із 
+`bin/` неможливо імпортувати, а отже, неможливо й протестувати. Тепер:
+
+- фасад `lib/trad.dart` (раніше `lib/core.dart`) містить лише директиви `export`. 
+  Його назва збігається з назвою пакета, тому імпорт має вигляд 
+  `import 'package:trad/trad.dart';`;
+- функції звітів, які раніше були оголошені безпосередньо у фасаді, перенесено до 
+  `lib/src/catalog_reports.dart`;
+- зразкові рядки CSV перенесено до `lib/src/sample_data.dart`. Функція 
+  `validSampleTracks` повертає з них треки, які розібрано та перевірено без помилок;
+- демонстрації перенесено до `example/`. Вони користуються лише публічним API 
+  пакета;
+- `bin/trad.dart` лишився точкою входу без власної логіки.
+
+```txt
+trad/
+├── bin/
+│   └── trad.dart                 # Точка входу
+├── example/
+│   ├── lab2_demo.dart            # Демонстрації ЛБ2 (розділи 1–11)
+│   └── lab3_demo.dart            # Демонстрації ЛБ3 (розділи 12–22)
+└── lib/
+    ├── trad.dart                 # Публічний фасад: лише директиви export
+    └── src/
+        ├── catalog_reports.dart  # Метрики каталогу, категорії, звіт виконавця
+        └── sample_data.dart      # Зразкові рядки CSV, validSampleTracks
+```
+
+Перенесення не змінило поведінки: вивід `dart run example/lab2_demo.dart` 
+збігається з першими 99 рядками виводу попереднього `bin/trad.dart`, а вивід 
+`dart run example/lab3_demo.dart` — з рештою рядків, за винятком виміряного часу.
+
+### Залежності
+
+Усі прямі залежності опубліковано командою Dart: видавець `dart.dev` (`args`, 
+`http`, `path`, `lints`, `test`) або `tools.dart.dev` (`shelf`, `shelf_router`).
+
+| Пакет          | Розділ             | Призначення                                                              |
+| :------------- | :----------------- | :----------------------------------------------------------------------- |
+| `path`         | `dependencies`     | Побудова шляхів через `p.join` замість склеювання рядків із роздільником |
+| `args`         | `dependencies`     | Розбір аргументів командного рядка: команди, опції, довідка `--help`     |
+| `http`         | `dependencies`     | Запити до зовнішнього REST API через `http.Client`                       |
+| `shelf`        | `dependencies`     | Власний HTTP-сервіс: `Request`, `Response`, `Middleware`, `Pipeline`     |
+| `shelf_router` | `dependencies`     | Маршрутизація за методом і шляхом із параметрами (`/items/<id>`)         |
+| `lints`        | `dev_dependencies` | Набір правил `package:lints/recommended.yaml` для `dart analyze`         |
+| `test`         | `dev_dependencies` | Модульні тести та команда `dart test`                                    |
+
+`test` належить до `dev_dependencies`, бо потрібен лише під час розробки: його 
+імпортують файли з `test/`, але не код із `lib/` чи `bin/`. Готовому застосунку він 
+не потрібен. Pub ігнорує `dev_dependencies` пакетів, від яких залежать інші пакети, 
+тому пакет, що залежатиме від `trad`, не отримає ні `test`, ні 34 пакети, які 
+`test` тягне за собою. Те саме стосується `lints`: правила аналізу потрібні лише 
+розробникам.
+
+### Дерево залежностей
+
+`pubspec.lock` фіксує 53 пакети: 7 прямих (5 у `dependencies` і 2 у 
+`dev_dependencies`) і 46 транзитивних. Для виконання застосунку потрібні 17 
+пакетів: 5 прямих і 12 транзитивних. Решта 34 транзитивні пакети потрібні лише для 
+`test`. Дерево без `dev_dependencies`:
+
+```ps
+> dart pub deps --no-dev
+Dart SDK 3.14.0
+Flutter SDK 3.50.1
+trad 0.3.0
+├── args 2.7.0
+├── http 1.6.0
+│   ├── async 2.13.1
+│   │   ├── collection...
+│   │   └── meta...
+│   ├── http_parser 4.1.2
+│   │   ├── collection...
+│   │   ├── source_span 1.10.2
+│   │   │   ├── collection...
+│   │   │   ├── path...
+│   │   │   └── term_glyph 1.2.2
+│   │   ├── string_scanner 1.4.1
+│   │   │   └── source_span...
+│   │   └── typed_data 1.4.0
+│   │       └── collection...
+│   ├── meta 1.19.0
+│   └── web 1.1.2
+├── path 1.9.1
+├── shelf 1.4.3
+│   ├── async...
+│   ├── collection 1.19.1
+│   ├── http_parser...
+│   ├── path...
+│   ├── stack_trace 1.12.2
+│   │   └── path...
+│   └── stream_channel 2.1.4
+│       └── async...
+└── shelf_router 1.1.5
+    ├── http_methods 1.1.1
+    ├── meta...
+    └── shelf...
+```
+
+Повне дерево разом із `dev_dependencies` виводить команда `dart pub deps`.
+
+### Перевірка `dart pub outdated`
+
+Перевірку виконано 03.12.2026, одразу після додавання залежностей:
+
+```ps
+> dart pub outdated
+Showing outdated packages.
+[*] indicates versions that are not the latest available.
+
+Package Name            Current   Upgradable  Resolvable  Latest   
+
+direct dependencies: all up-to-date.
+
+dev_dependencies: all up-to-date.
+
+transitive dependencies:
+web                     *1.1.1    1.1.2       1.1.2       1.1.2    
+
+transitive dev_dependencies:
+_fe_analyzer_shared     *109.0.0  111.0.0     111.0.0     111.0.0  
+analyzer                *14.5.0   14.7.0      14.7.0      14.7.0   
+cli_util                -         0.6.2       0.6.2       0.6.2    
+coverage                *1.15.1   1.16.2      1.16.2      1.16.2   
+crypto                  *3.0.7    3.0.8       3.0.8       3.0.8    
+ffi                     -         2.2.0       2.2.0       2.2.0    
+frontend_server_client  *4.1.0    4.2.0       4.2.0       4.2.0    
+http_multi_server       *3.2.2    3.2.3       3.2.3       3.2.3    
+shelf_static            *1.1.3    1.2.0       1.2.0       1.2.0    
+vm_service              *15.3.0   15.4.0      15.4.0      15.4.0   
+
+9 upgradable dependencies are locked (in pubspec.lock) to older versions.
+To update these dependencies, use `dart pub upgrade`.
+all dependencies are up-to-date.
+```
+
+Усі прямі залежності вже мали найновіші версії, тому `pubspec.yaml` не змінювався. 
+Застарілими були лише транзитивні пакети, і для кожного з них колонка «Upgradable» 
+збігається з «Latest». Отже, найновіша версія вкладається в обмеження пакетів, які 
+від нього залежать, і за семантичним версіюванням має бути сумісною.
+
+| Пакет                    | Було    | Стало        | Через який пакет    | Рішення                           |
+| :----------------------- | :------ | :----------- | :------------------ | :-------------------------------- |
+| `web`                    | 1.1.1   | 1.1.2        | `http`              | Оновити: виправна (patch) версія  |
+| `_fe_analyzer_shared`    | 109.0.0 | 111.0.0      | `test` → `analyzer` | Оновити разом з `analyzer`        |
+| `analyzer`               | 14.5.0  | 14.7.0       | `test`              | Оновити: мінорна версія           |
+| `coverage`               | 1.15.1  | 1.16.2       | `test`              | Оновити: мінорна версія           |
+| `crypto`                 | 3.0.7   | 3.0.8        | `test`              | Оновити: виправна (patch) версія  |
+| `frontend_server_client` | 4.1.0   | 4.2.0        | `test`              | Оновити: мінорна версія           |
+| `http_multi_server`      | 3.2.2   | 3.2.3        | `test`              | Оновити: виправна (patch) версія  |
+| `shelf_static`           | 1.1.3   | 1.2.0        | `test`              | Оновити: мінорна версія           |
+| `vm_service`             | 15.3.0  | 15.4.0       | `test`              | Оновити: мінорна версія           |
+| `cli_util`, `ffi`        | —       | 0.6.2, 2.2.0 | `test` → `coverage` | Нові залежності `coverage` 1.16.2 |
+
+Усі пакети оновлено командою `dart pub upgrade`; вона змінює лише `pubspec.lock`. 
+Мажорне оновлення `_fe_analyzer_shared` (109 → 111) прийнято, бо це внутрішній 
+пакет `analyzer`: його версію визначає обмеження в `analyzer`, а код проєкту цей 
+пакет не використовує. Серед залежностей, потрібних для виконання, оновився лише 
+`web` (через `http`); решта пакетів потрібні тільки для запуску тестів. Після 
+оновлення `dart analyze` не дає зауважень, а всі 39 тестів проходять. Повторна 
+перевірка:
+
+```ps
+> dart pub outdated
+Showing outdated packages.
+[*] indicates versions that are not the latest available.
+
+Found no outdated packages
+```
+
 ## Лабораторна робота №3. Асинхронна та паралельна обробка даних
 
 ### Структура програми
