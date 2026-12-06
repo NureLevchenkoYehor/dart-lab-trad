@@ -22,15 +22,26 @@
 ```txt
 trad/
 ├── bin/
-│   └── trad.dart                 # Точка входу
+│   └── trad.dart                      # Точка входу
 ├── example/
-│   ├── lab2_demo.dart            # Демонстрації ЛБ2 (розділи 1–11)
-│   └── lab3_demo.dart            # Демонстрації ЛБ3 (розділи 12–22)
-└── lib/
-    ├── trad.dart                 # Публічний фасад: лише директиви export
-    └── src/
-        ├── catalog_reports.dart  # Метрики каталогу, категорії, звіт виконавця
-        └── sample_data.dart      # Зразкові рядки CSV, validSampleTracks
+│   ├── lab2_demo.dart                 # Демонстрації ЛБ2 (розділи 1–11)
+│   ├── lab3_demo.dart                 # Демонстрації ЛБ3 (розділи 12–22)
+│   └── large_file_demo.dart           # Пам'ять: openRead проти readAsLines
+├── lib/
+│   ├── trad.dart                      # Публічний фасад: лише директиви export
+│   └── src/
+│       ├── catalog_reports.dart       # Метрики каталогу, категорії, звіт виконавця
+│       ├── json_fields.dart           # Перевірене читання полів JSON
+│       ├── sample_data.dart           # Зразкові рядки CSV, validSampleTracks
+│       ├── models/
+│       │   └── track.dart             # Додано toJson і fromJson
+│       └── storage/
+│           ├── csv_import.dart        # readTextLines, importTrackCsv
+│           └── json_track_store.dart  # JsonTrackStore: файл tracks.json
+└── test/
+    ├── csv_import_test.dart           # Читання рядків, імпорт CSV
+    ├── json_track_store_test.dart     # Збереження та завантаження
+    └── track_json_test.dart           # toJson і fromJson
 ```
 
 Перенесення не змінило поведінки: вивід `dart run example/lab2_demo.dart` 
@@ -174,6 +185,155 @@ Showing outdated packages.
 
 Found no outdated packages
 ```
+
+### Серіалізація JSON
+
+`Track` отримав метод `toJson` і конструктор `Track.fromJson`, написані вручну, без 
+кодогенерації:
+
+- `releaseDate` записується рядком ISO 8601 (`toIso8601String`). Рядок зберігає, чи 
+  дата в UTC (суфікс `Z`), а `DateTime ==` розрізняє UTC і місцевий час. Тому трек 
+  після перетворення в JSON і назад дорівнює початковому;
+- `durationMs` — ціле число мілісекунд, як у CSV;
+- `genre` — назва значення переліку (`genre.name`). Назад її перетворює 
+  `MusicGenre.values.asNameMap()`.
+
+`jsonDecode` повертає `dynamic`. Його результат одразу присвоюється змінній типу 
+`Object?`, тож `dynamic` далі кодом не поширюється. Кожне поле перетворюється до 
+свого типу явно, і тип указано в кожному виклику:
+
+```dart
+final id = readJsonField<String>(json, 'id');
+final artists = readJsonStringList(json, 'artists');
+final durationMs = readJsonField<int>(json, 'durationMs');
+```
+
+Приведення `as` тут не використано свідомо. На некоректних даних 
+`json['id'] as String` кидає `TypeError`, а це підтип `Error`. Effective Dart 
+вимагає: «DON'T explicitly catch `Error` or types that implement it», бо `Error` 
+означає помилку в коді програми. Зіпсований файл чи некоректне тіло запиту — не 
+помилка в коді, а погані вхідні дані. Тому `readJsonField` перевіряє значення 
+(`value is T`) і повідомляє про невідповідність через `FormatException` з назвою 
+поля. Той самий виняток кидає `jsonDecode` для синтаксично некоректного тексту, тож 
+обидва випадки обробляє одне `on FormatException`. Це знадобиться для відповіді 400 
+у HTTP-сервісі.
+
+Поля читаються в порядку оголошення, тому повідомлення стосується першого 
+некоректного поля. Повідомлення, які перевіряють тести:
+
+- `Field "trackName" is missing`;
+- `Field "durationMs" must be of type int, found a string`;
+- `Field "artists" must be an array of strings, found an array`;
+- `Field "genre" must be one of rock, pop, electronic, soundtrack, classical, found "jazz"`.
+
+Файл `lib/src/json_fields.dart` фасад не експортує: це деталь реалізації, яку 
+використовують лише інші файли пакета.
+
+### Сховище у файлі JSON
+
+`JsonTrackStore` зберігає каталог у файлі `tracks.json` у заданому каталозі. Шлях 
+будується як `p.join(directory, trackStoreFileName)`, тож роздільник відповідає 
+операційній системі. Операції асинхронні:
+
+- `load` повертає порожній список, якщо файлу ще немає. Помилка формату містить 
+  шлях і номер запису, наприклад 
+  `Track 1 in <шлях>/tracks.json: Field "id" must be of type String, found an integer`;
+- `save` створює відсутній каталог і записує масив із відступами, щоб файл можна 
+  було читати й редагувати вручну.
+
+Вміст файлу після збереження перших двох зразкових треків. Дати з CSV місцеві, тому 
+без суфікса `Z`:
+
+```json
+[
+  {
+    "id": "ALL MY FELLAS:ALL MY FELLAS",
+    "trackName": "ALL MY FELLAS",
+    "albumName": "ALL MY FELLAS",
+    "artists": [
+      "Frizk"
+    ],
+    "releaseDate": "2023-09-19T00:00:00.000",
+    "durationMs": 141334,
+    "genre": "soundtrack"
+  },
+  {
+    "id": "Forgotten Arcade:Bitrate",
+    "trackName": "Bitrate",
+    "albumName": "Forgotten Arcade",
+    "artists": [
+      "Frizk"
+    ],
+    "releaseDate": "2023-10-27T00:00:00.000",
+    "durationMs": 88285,
+    "genre": "soundtrack"
+  }
+]
+```
+
+### Читання великого файлу
+
+`readTextLines` читає файл рядок за рядком:
+
+```dart
+Stream<String> readTextLines(String path) =>
+    File(path)
+        .openRead()
+        .transform(utf8.decoder)
+        .transform(const LineSplitter());
+```
+
+`openRead()` читає файл частинами по 64 KiB (константа `_blockSize = 64 * 1024` у 
+`lib/io/file_impl.dart` SDK 3.14.0). `utf8.decoder` правильно збирає символ, байти 
+якого потрапили в дві сусідні частини. Тест перевіряє це на файлі з 20 000 рядків 
+кирилицею та японською: файл займає 800 000 байтів, і 4 з 12 меж між частинами 
+припадають на середину символу.
+
+`importTrackCsv(path, catalog)` перебирає рядки через `await for`, розбирає кожен 
+`Track.fromCsv` і перевіряє `validateTrack`. Відхилені рядки повертаються з номером 
+і причиною, а трек з уже наявним ідентифікатором замінює збережений. Каталогом 
+слугує `Repository<Track>` з ЛБ2. Конвеєр `parseTrackRows` з ЛБ3 тут не 
+використано: він передає помилку розбору як подію помилки без номера рядка, а 
+`await for` зупинився б на першій такій події.
+
+Програма `example/large_file_demo.dart` генерує файл на 1 000 000 рядків і читає 
+його двічі: спершу через `readTextLines`, потім цілком через `File.readAsLines`. 
+Після кожного способу вона виводить пікове споживання пам'яті процесу 
+(`ProcessInfo.maxRss`). Пік не зменшується, тому читання частинами виконується 
+першим. Програму скомпільовано командою 
+`dart compile exe example/large_file_demo.dart -o build/large_file_demo`. Результат 
+запуску:
+
+```ps
+> build/large_file_demo
+Peak memory at start: 7.4 MiB
+Generated 1000000 lines, 73.2 MiB
+Peak memory before reading: 39.2 MiB
+openRead pipeline: 800000 tracks parsed in 7970 ms, peak memory 39.2 MiB
+readAsLines: 800000 tracks parsed in 7419 ms, peak memory 399.7 MiB
+```
+
+Читання частинами не підняло пік вище рівня, досягнутого під час генерації файлу 
+(39,2 MiB). Читання цілком підняло його до 399,7 MiB, що в 5,5 раза більше за 
+розмір файлу. Час обох способів близький: 7970 і 7419 мс.
+
+Програму запущено скомпільованою, бо під `dart run` пам'ять процесу на початку 
+`main` уже велика. Це видно з окремої програми, яка лише виводить пік:
+
+```dart
+import 'dart:io';
+void main() => print('maxRss at start of main: ${(ProcessInfo.maxRss / 1048576).toStringAsFixed(1)} MiB');
+```
+
+| Спосіб запуску                                 | Пік на початку `main` |
+| :--------------------------------------------- | --------------------: |
+| `dart run rss.dart`                            |             183,9 MiB |
+| `dart rss.dart`                                |             182,7 MiB |
+| `dart compile kernel` і запуск `dart rss.dill` |              53,3 MiB |
+| `dart compile exe` і запуск `./rss.exe`        |               6,3 MiB |
+
+Імовірно, різниця між першими двома рядками та рештою — пам'ять компілятора, який 
+під `dart run` працює в тому самому процесі.
 
 ## Лабораторна робота №3. Асинхронна та паралельна обробка даних
 
