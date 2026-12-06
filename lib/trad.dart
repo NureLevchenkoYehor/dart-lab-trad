@@ -19,4 +19,5 @@ export 'package:trad/src/models/repository.dart';
 export 'package:trad/src/models/track.dart';
 export 'package:trad/src/processing.dart';
 export 'package:trad/src/sample_data.dart';
+export 'package:trad/src/storage/json_track_store.dart';
 export 'package:trad/src/validation.dart';
