@@ -1,4 +1,5 @@
 import 'package:trad/src/csv_parsing.dart';
+import 'package:trad/src/json_fields.dart';
 import 'package:trad/src/models/genre.dart';
 import 'package:trad/src/models/identifiable.dart';
 import 'package:trad/src/models/mixins.dart';
@@ -122,6 +123,65 @@ class Track(
       return null;
     }
   }
+
+  /// Creates a [Track] from a decoded JSON object in the format written by
+  /// [toJson].
+  ///
+  /// Every field is converted to its type explicitly. Throws a
+  /// [FormatException] if a field is missing, has the wrong type, or holds a
+  /// value that cannot be converted, such as an unknown genre.
+  factory Track.fromJson(Map<String, Object?> json) {
+    final id = readJsonField<String>(json, 'id');
+    final trackName = readJsonField<String>(json, 'trackName');
+    final albumName = readJsonField<String>(json, 'albumName');
+    final artists = readJsonStringList(json, 'artists');
+
+    final releaseDateText = readJsonField<String>(json, 'releaseDate');
+    final releaseDate =
+        DateTime.tryParse(releaseDateText) ??
+        (throw FormatException(
+          'Field "releaseDate" must be an ISO 8601 date, '
+          'found "$releaseDateText"',
+          json,
+        ));
+
+    final durationMs = readJsonField<int>(json, 'durationMs');
+
+    final genreName = readJsonField<String>(json, 'genre');
+    final genre =
+        MusicGenre.values.asNameMap()[genreName] ??
+        (throw FormatException(
+          'Field "genre" must be one of '
+          '${MusicGenre.values.map((genre) => genre.name).join(', ')}, '
+          'found "$genreName"',
+          json,
+        ));
+
+    return Track(
+      id,
+      trackName,
+      albumName,
+      List.unmodifiable(artists),
+      releaseDate,
+      Duration(milliseconds: durationMs),
+      genre: genre,
+    );
+  }
+
+  /// Converts the track to a JSON object that [Track.fromJson] reads back.
+  ///
+  /// The release date is written as an ISO 8601 string, which keeps whether
+  /// it is in UTC or local time. The duration is written in whole
+  /// milliseconds, so any smaller part of it is lost.
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'trackName': trackName,
+    'albumName': albumName,
+    'artists': artists,
+    'releaseDate': releaseDate.toIso8601String(),
+    'durationMs': duration.inMilliseconds,
+    'genre': genre.name,
+  };
 
   /// Returns a cached [Track] instance if present, or creates, stores, and returns a new one.
   factory Track.cached({
