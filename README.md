@@ -22,15 +22,19 @@
 ```txt
 trad/
 ├── bin/
-│   └── trad.dart                      # Точка входу
+│   └── trad.dart                      # Точка входу: лише exitCode = await runCli(...)
 ├── example/
 │   ├── lab2_demo.dart                 # Демонстрації ЛБ2 (розділи 1–11)
 │   ├── lab3_demo.dart                 # Демонстрації ЛБ3 (розділи 12–22)
-│   └── large_file_demo.dart           # Пам'ять: openRead проти readAsLines
+│   ├── large_file_demo.dart           # Пам'ять: openRead проти readAsLines
+│   └── tracks.csv                     # Зразковий CSV для команди import
 ├── lib/
 │   ├── trad.dart                      # Публічний фасад: лише директиви export
 │   └── src/
 │       ├── catalog_reports.dart       # Метрики каталогу, категорії, звіт виконавця
+│       ├── cli/
+│       │   ├── cli.dart               # runCli і коди завершення
+│       │   └── commands.dart          # CommandRunner, команди list та import
 │       ├── json_fields.dart           # Перевірене читання полів JSON
 │       ├── sample_data.dart           # Зразкові рядки CSV, validSampleTracks
 │       ├── models/
@@ -39,6 +43,7 @@ trad/
 │           ├── csv_import.dart        # readTextLines, importTrackCsv
 │           └── json_track_store.dart  # JsonTrackStore: файл tracks.json
 └── test/
+    ├── cli_test.dart                  # Команди, потоки виводу, коди завершення
     ├── csv_import_test.dart           # Читання рядків, імпорт CSV
     ├── json_track_store_test.dart     # Збереження та завантаження
     └── track_json_test.dart           # toJson і fromJson
@@ -334,6 +339,115 @@ void main() => print('maxRss at start of main: ${(ProcessInfo.maxRss / 1048576).
 
 Імовірно, різниця між першими двома рядками та рештою — пам'ять компілятора, який 
 під `dart run` працює в тому самому процесі.
+
+### Консольний застосунок
+
+Аргументи командного рядка розбирає `CommandRunner` з пакета `args`. Довідку для 
+застосунку й кожної команди пакет будує з описів опцій, тому `--help` завжди 
+відповідає коду.
+
+| Команда / опція          | Призначення                                                     |
+| :----------------------- | :-------------------------------------------------------------- |
+| `import <file.csv>`      | Імпортує треки з CSV у каталог; трек з тим самим id замінюється |
+| `list`                   | Виводить треки каталогу                                         |
+| `-d, --data=<directory>` | Каталог із файлом `tracks.json` (типово `data`)                 |
+| `-v, --verbose`          | Діагностичні повідомлення в stderr                              |
+| `-a, --artist=<name>`    | Опція `list`: лише треки цього виконавця, без огляду на регістр |
+| `-l, --limit=<count>`    | Опція `list`: не більше стількох треків                         |
+| `-h, --help`             | Довідка застосунку або команди                                  |
+
+Уся логіка лежить у `lib/src/cli/`. `bin/trad.dart` лише встановлює код завершення: 
+`exitCode = await runCli(arguments);`. Функція `runCli` пише результати в `out`, а 
+помилки й діагностику в `err`. Типово це `stdout` і `stderr`, а тести передають 
+`StringBuffer` і перевіряють обидва потоки та код завершення окремо, без запуску 
+процесу. Для цього `printUsage` у виконавці й командах перевизначено: замість 
+`print` вони пишуть в `out`.
+
+Результати йдуть у stdout, а помилки та діагностика `--verbose` — у stderr. Тому 
+вивід `list` можна передавати іншій програмі, і повідомлення до нього не 
+потраплять. Помилки виводяться повідомленням, а не трасуванням стека, і кожен вид 
+має свій код завершення (значення взято з BSD `sysexits.h`):
+
+| Код | Константа       | Коли                                                        |
+| --: | :-------------- | :---------------------------------------------------------- |
+|   0 | `exitSuccess`   | Успіх, зокрема `--help`                                     |
+|  64 | `exitUsage`     | `UsageException`: невідома команда, некоректна опція        |
+|  65 | `exitDataError` | `FormatException`: зіпсований `tracks.json`                 |
+|  74 | `exitIoError`   | `FileSystemException`: файл неможливо прочитати чи записати |
+
+Рядки CSV, які не вдалося імпортувати, не вважаються помилкою застосунку: команда 
+завершується з кодом 0 і повідомляє їхню кількість, а з `--verbose` — номер і 
+причину кожного. Каталог `data/` додано до `.gitignore`, щоб локальний каталог 
+треків не потрапив до репозиторію.
+
+Приклад роботи на файлі `example/tracks.csv` (stderr об'єднано зі stdout):
+
+```ps
+> dart run bin/trad.dart --help
+Keeps a catalog of music tracks in a JSON file.
+
+Usage: trad <command> [arguments]
+
+Global options:
+-h, --help                Print this usage information.
+-d, --data=<directory>    The directory that holds the catalog file, tracks.json.
+                          (defaults to "data")
+-v, --verbose             Print diagnostic messages to standard error.
+
+Available commands:
+  import   Import tracks from a CSV file, replacing tracks with the same id.
+  list     List the tracks in the catalog.
+
+Run "trad help <command>" for more information about a command.
+> echo $?
+0
+> dart run bin/trad.dart list --help
+List the tracks in the catalog.
+
+Usage: trad list [options]
+-h, --help             Print this usage information.
+-a, --artist=<name>    Only list tracks credited to this artist (any letter case).
+-l, --limit=<count>    List at most this many tracks.
+
+Run "trad help" to see global options.
+> echo $?
+0
+> dart run bin/trad.dart -d build/demo-data import example/tracks.csv
+Added 11, updated 0, rejected 4 lines. The catalog in build/demo-data/tracks.json has 11 tracks.
+Run with --verbose to see why lines were rejected.
+> echo $?
+0
+> dart run bin/trad.dart -d build/demo-data -v import example/tracks.csv
+Loaded 11 tracks from build/demo-data/tracks.json
+Line 5 rejected: Invalid duration milliseconds: "sechs-sieben"
+Line 7 rejected: Invalid release date format: "00-1962-00"
+Line 10 rejected: Album title cannot be empty or contain only whitespace.
+Line 11 rejected: Expected 5 CSV columns but found 4
+Added 0, updated 11, rejected 4 lines. The catalog in build/demo-data/tracks.json has 11 tracks.
+> echo $?
+0
+> dart run bin/trad.dart -d build/demo-data list --artist frizk
+ALL MY FELLAS — Frizk (ALL MY FELLAS, 2023) 2:21
+Bitrate — Frizk (Forgotten Arcade, 2023) 1:28
+I Feel Alive — Frizk (Forgotten Arcade, 2023) 2:36
+> echo $?
+0
+> dart run bin/trad.dart -d build/demo-data list --limit 0
+--limit must be a positive integer, got "0".
+
+Usage: trad list [options]
+-h, --help             Print this usage information.
+-a, --artist=<name>    Only list tracks credited to this artist (any letter case).
+-l, --limit=<count>    List at most this many tracks.
+
+Run "trad help" to see global options.
+> echo $?
+64
+> dart run bin/trad.dart -d build/demo-data import missing.csv
+Error: Cannot open file: missing.csv (No such file or directory)
+> echo $?
+74
+```
 
 ## Лабораторна робота №3. Асинхронна та паралельна обробка даних
 
