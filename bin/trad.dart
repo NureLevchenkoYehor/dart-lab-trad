@@ -1,11 +1,10 @@
+import 'dart:io';
+
 import 'package:trad/trad.dart';
 
-/// The artist whose report the entry point prints.
-const _reportArtist = 'Frizk';
-
-/// Prints a report on the sample catalog.
+/// Runs the `trad` command-line application and sets the exit code.
 ///
-/// The demonstrations of Laboratory Works 2 and 3 are in `example/`.
-void main() {
-  print(formatArtistReport(validSampleTracks(), _reportArtist));
+/// The commands are implemented in `lib/src/cli/`, so they can be tested.
+Future<void> main(List<String> arguments) async {
+  exitCode = await runCli(arguments);
 }
