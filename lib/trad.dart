@@ -18,6 +18,7 @@ export 'package:trad/src/models/identifiable.dart';
 export 'package:trad/src/models/mixins.dart';
 export 'package:trad/src/models/repository.dart';
 export 'package:trad/src/models/track.dart';
+export 'package:trad/src/net/itunes_search.dart';
 export 'package:trad/src/processing.dart';
 export 'package:trad/src/sample_data.dart';
 export 'package:trad/src/storage/csv_import.dart';
