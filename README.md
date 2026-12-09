@@ -34,17 +34,22 @@ trad/
 │       ├── catalog_reports.dart       # Метрики каталогу, категорії, звіт виконавця
 │       ├── cli/
 │       │   ├── cli.dart               # runCli і коди завершення
-│       │   └── commands.dart          # CommandRunner, команди list та import
+│       │   └── commands.dart          # CommandRunner, команди list, import, search
 │       ├── json_fields.dart           # Перевірене читання полів JSON
 │       ├── sample_data.dart           # Зразкові рядки CSV, validSampleTracks
 │       ├── models/
 │       │   └── track.dart             # Додано toJson і fromJson
+│       ├── net/
+│       │   └── itunes_search.dart     # ItunesSearch: запити до iTunes Search API
 │       └── storage/
 │           ├── csv_import.dart        # readTextLines, importTrackCsv
 │           └── json_track_store.dart  # JsonTrackStore: файл tracks.json
 └── test/
     ├── cli_test.dart                  # Команди, потоки виводу, коди завершення
     ├── csv_import_test.dart           # Читання рядків, імпорт CSV
+    ├── fixtures/
+    │   └── itunes_search_frizk.json   # Справжня відповідь iTunes для тестів
+    ├── itunes_search_test.dart        # Клієнт iTunes з підміненою мережею
     ├── json_track_store_test.dart     # Збереження та завантаження
     └── track_json_test.dart           # toJson і fromJson
 ```
@@ -372,10 +377,12 @@ void main() => print('maxRss at start of main: ${(ProcessInfo.maxRss / 1048576).
 | :----------------------- | :-------------------------------------------------------------- |
 | `import <file.csv>`      | Імпортує треки з CSV у каталог; трек з тим самим id замінюється |
 | `list`                   | Виводить треки каталогу                                         |
+| `search <terms>`         | Шукає пісні в iTunes Search API                                 |
 | `-d, --data=<directory>` | Каталог із файлом `tracks.json` (типово `data`)                 |
 | `-v, --verbose`          | Діагностичні повідомлення в stderr                              |
 | `-a, --artist=<name>`    | Опція `list`: лише треки цього виконавця, без огляду на регістр |
-| `-l, --limit=<count>`    | Опція `list`: не більше стількох треків                         |
+| `-l, --limit=<count>`    | Опція `list` і `search`: не більше стількох треків              |
+| `-s, --save`             | Опція `search`: додати знайдені пісні до каталогу               |
 | `-h, --help`             | Довідка застосунку або команди                                  |
 
 Уся логіка лежить у `lib/src/cli/`. `bin/trad.dart` лише встановлює код завершення: 
@@ -390,12 +397,13 @@ void main() => print('maxRss at start of main: ${(ProcessInfo.maxRss / 1048576).
 потраплять. Помилки виводяться повідомленням, а не трасуванням стека, і кожен вид 
 має свій код завершення (значення взято з BSD `sysexits.h`):
 
-| Код | Константа       | Коли                                                        |
-| --: | :-------------- | :---------------------------------------------------------- |
-|   0 | `exitSuccess`   | Успіх, зокрема `--help`                                     |
-|  64 | `exitUsage`     | `UsageException`: невідома команда, некоректна опція        |
-|  65 | `exitDataError` | `FormatException`: зіпсований `tracks.json`                 |
-|  74 | `exitIoError`   | `FileSystemException`: файл неможливо прочитати чи записати |
+| Код | Константа         | Коли                                                        |
+| --: | :---------------- | :---------------------------------------------------------- |
+|   0 | `exitSuccess`     | Успіх, зокрема `--help`                                     |
+|  64 | `exitUsage`       | `UsageException`: невідома команда, некоректна опція        |
+|  65 | `exitDataError`   | `FormatException`: зіпсований `tracks.json`                 |
+|  69 | `exitUnavailable` | Зовнішній сервіс недоступний або відповів кодом помилки     |
+|  74 | `exitIoError`     | `FileSystemException`: файл неможливо прочитати чи записати |
 
 Рядки CSV, які не вдалося імпортувати, не вважаються помилкою застосунку: команда 
 завершується з кодом 0 і повідомляє їхню кількість, а з `--verbose` — номер і 
@@ -469,6 +477,93 @@ Run "trad help" to see global options.
 Error: Cannot open file: missing.csv (No such file or directory)
 > echo $?
 74
+```
+
+### Зовнішній REST API
+
+Додаткові дані надходять з iTunes Search API (`https://itunes.apple.com/search`). 
+Він не потребує ключа, тож секретів у репозиторії немає, а його поля прямо 
+відповідають `Track`:
+
+| Поле iTunes        | Поле `Track`  | Перетворення                                                    |
+| :----------------- | :------------ | :-------------------------------------------------------------- |
+| `trackId`          | `id`          | `itunes:<trackId>`, щоб не збігатися з id із CSV                |
+| `trackName`        | `trackName`   | —                                                               |
+| `collectionName`   | `albumName`   | —                                                               |
+| `artistName`       | `artists`     | Список з одного рядка                                           |
+| `releaseDate`      | `releaseDate` | `DateTime.tryParse`, дата в UTC                                 |
+| `trackTimeMillis`  | `duration`    | `Duration(milliseconds: ...)`                                   |
+| `primaryGenreName` | `genre`       | `genreFromItunes`: найближчий `MusicGenre`, інакше `soundtrack` |
+
+Перед реалізацією API перевірено одним запитом, що містив лише пошуковий термін. 
+Відповідь мала код 200 і заголовок `content-type: text/javascript; charset=utf-8`, 
+хоча тіло — JSON. Тому клієнт не покладається на заголовок, а декодує байти тіла як 
+UTF-8 явно: `utf8.decode(response.bodyBytes)`. Поля читаються через ту саму 
+`readJsonField<T>`, що й у `Track.fromJson`.
+
+`ItunesSearch` отримує `http.Client` ззовні. Команда `search` створює клієнт, 
+виконує запит у блоці `try` і закриває клієнт у `finally`, тож він закривається й 
+тоді, коли запит завершився помилкою. Це перевіряє окремий тест. Кожен запит 
+обмежено 10 секундами (`timeout`).
+
+Успішне завершення `await client.get(...)` не означає успішного запиту, тому код 
+статусу перевіряється явно. Три рівні відмов:
+
+| Рівень               | Типовий виняток                                                  | Поведінка програми                                                         | Код |
+| :------------------- | :--------------------------------------------------------------- | :------------------------------------------------------------------------- | --: |
+| Немає з'єднання      | `ClientException` (він же `SocketException`), `TimeoutException` | `Error: cannot reach itunes.apple.com: ...` з причиною від ОС              |  69 |
+| Код відповіді не 2xx | `HttpStatusException` (власний, з кодом і адресою)               | `Error: itunes.apple.com answered with status 503`                         |  69 |
+| Некоректне тіло      | `FormatException`                                                | `Error: iTunes sent an invalid response: ...` з полем або позицією помилки |  65 |
+
+Перший рядок таблиці спирається на код `package:http` 1.6.0 
+(`lib/src/io_client.dart`): `IOClient` загортає `SocketException` у виняток, який є 
+водночас `ClientException` і `SocketException`. Тому одне `on http.ClientException` 
+ловить збої з'єднання, які кидає `IOClient`, а причину від ОС видно через 
+`SocketException.osError`. Перевищення часу очікування — окремий 
+`TimeoutException` від `Future.timeout`.
+
+У тестах мережу підмінено `MockClient` з `package:http/testing.dart`. Справжню 
+відповідь iTunes на перевірочний запит збережено у 
+`test/fixtures/itunes_search_frizk.json`, тож розбір перевіряється на реальних 
+даних. Тести не надсилають жодного запиту: клієнт, який тести передають типово, 
+завалює тест на будь-якому запиті.
+
+Приклад роботи 09.12.2026 (результати пошуку з часом можуть змінитися; stderr 
+об'єднано зі stdout). Останню команду запущено без мережі: `unshare -rn` створює 
+процес у порожньому мережевому просторі імен. Для неї використано скомпільовану 
+програму, бо під `unshare -r` скрипт-обгортка `dart` з комплекту Flutter виводить 
+попередження про запуск від root:
+
+```ps
+> dart run bin/trad.dart search --help
+Search for songs in the iTunes catalog.
+
+Usage: trad search [options] <search terms>
+-h, --help             Print this usage information.
+-l, --limit=<count>    Show at most this many songs (default: 10).
+-s, --save             Add the songs found to the catalog.
+
+Run "trad help" to see global options.
+> echo $?
+0
+> dart run bin/trad.dart search --limit 3 frizk
+All My Fellas — Frizk (All My Fellas - Single, 2023) 2:21
+Frizk Fundamentals! — Frizk (Frizk Fundamentals! - Single, 2025) 2:00
+not askin 4 much — Frizk (not askin 4 much - Single, 2024) 2:13
+> echo $?
+0
+> dart run bin/trad.dart -v -d build/search-data search --save --limit 2 ok go
+Searching iTunes for "ok go"
+Received 2 songs in 880 ms
+Here It Goes Again — OK Go (Oh No, 2005) 2:59
+Get Over It — Ok Go (OK Go, 2002) 3:16
+Saved 2 songs. The catalog in build/search-data/tracks.json has 2 tracks.
+> echo $?
+0
+> unshare -rn build/trad search frizk
+Error: cannot reach itunes.apple.com: Connection failed (Cannot assign requested address)
+> echo $?
+69
 ```
 
 ## Лабораторна робота №3. Асинхронна та паралельна обробка даних
