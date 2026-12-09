@@ -101,6 +101,44 @@ void main() {
       expect(identical(instance1, instance2), isTrue);
     });
 
+    test(
+      'Track.cached gives a new instance for the same id with other fields',
+      () {
+        Track cached(Duration duration) => Track.cached(
+          id: 'cache-update-id',
+          trackName: 'Cached Song',
+          albumName: 'Cached Album',
+          artists: const ['Artist A'],
+          releaseDate: DateTime.utc(2022, 1, 1),
+          duration: duration,
+        );
+
+        final original = cached(const Duration(minutes: 3));
+        final changed = cached(const Duration(minutes: 4));
+
+        expect(identical(original, changed), isFalse);
+        expect(changed.duration, const Duration(minutes: 4));
+        expect(identical(cached(const Duration(minutes: 3)), original), isTrue);
+      },
+    );
+
+    test('Track keeps an unmodifiable copy of the artists', () {
+      final artists = ['Frizk'];
+      final track = Track(
+        'frizk:alive',
+        'I Feel Alive',
+        'Forgotten Arcade',
+        artists,
+        DateTime.utc(2023, 10, 27),
+        const Duration(seconds: 156),
+      );
+
+      artists.add('Guest');
+
+      expect(track.artists, ['Frizk']);
+      expect(() => track.artists.add('Guest'), throwsUnsupportedError);
+    });
+
     test('Track.withDefault returns track with default placeholder data', () {
       final defaultTrack = Track.withDefault();
       expect(defaultTrack.id, 'default:untitled');

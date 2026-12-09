@@ -30,8 +30,8 @@ class Track(
   /// Title of the containing album.
   final String albumName,
 
-  /// Ordered list of credited artists.
-  final List<String> artists,
+  /// Ordered list of credited artists; the track keeps its own copy.
+  List<String> artists,
 
   /// Date when the track was released.
   final DateTime releaseDate,
@@ -45,8 +45,17 @@ class Track(
   /// Creates a [Track] from its individual fields.
   this;
 
-  /// In-memory cache for track instances keyed by their [id].
-  static final Map<String, Track> _cache = {};
+  /// Ordered list of credited artists.
+  ///
+  /// It is an unmodifiable copy of the list passed to the constructor, so
+  /// changing that list later does not change the track.
+  final List<String> artists = List.unmodifiable(artists);
+
+  /// The tracks created by [Track.cached], each stored under itself.
+  ///
+  /// A track is the key, so a lookup compares every field through `==` and
+  /// [hashCode], not only [id].
+  static final Map<Track, Track> _cache = {};
 
   /// Generative named constructor providing named parameters for [Track] instantiation.
   Track.create({
@@ -61,7 +70,7 @@ class Track(
          id,
          trackName,
          albumName,
-         List.unmodifiable(artists),
+         artists,
          releaseDate,
          duration,
          genre: genre,
@@ -101,7 +110,7 @@ class Track(
 
     final trackName = fields[0];
     final albumName = fields[1];
-    final artists = List<String>.unmodifiable(fields[2].split(';'));
+    final artists = fields[2].split(';');
     final id = '$albumName:$trackName';
 
     return Track(
@@ -161,7 +170,7 @@ class Track(
       id,
       trackName,
       albumName,
-      List.unmodifiable(artists),
+      artists,
       releaseDate,
       Duration(milliseconds: durationMs),
       genre: genre,
@@ -183,7 +192,12 @@ class Track(
     'genre': genre.name,
   };
 
-  /// Returns a cached [Track] instance if present, or creates, stores, and returns a new one.
+  /// Returns the cached [Track] equal to one with the given fields, or
+  /// caches and returns a new one.
+  ///
+  /// Two calls give the identical instance only if all their fields are
+  /// equal. A call with a known [id] but other fields gives a new track
+  /// rather than the stale cached one.
   factory Track.cached({
     required String id,
     required String trackName,
@@ -193,18 +207,16 @@ class Track(
     required Duration duration,
     MusicGenre genre = MusicGenre.soundtrack,
   }) {
-    return _cache.putIfAbsent(
+    final track = Track(
       id,
-      () => Track(
-        id,
-        trackName,
-        albumName,
-        List.unmodifiable(artists),
-        releaseDate,
-        duration,
-        genre: genre,
-      ),
+      trackName,
+      albumName,
+      artists,
+      releaseDate,
+      duration,
+      genre: genre,
     );
+    return _cache.putIfAbsent(track, () => track);
   }
 
   /// Returns a fallback [Track] populated with standard default values.
@@ -221,7 +233,7 @@ class Track(
       id,
       trackName,
       albumName,
-      List.unmodifiable(artists),
+      artists,
       releaseDate ?? DateTime.utc(2000, 1, 1),
       duration,
       genre: genre,
