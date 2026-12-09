@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:trad/trad.dart';
@@ -14,13 +17,52 @@ Future<String> _temporaryDirectory() async {
   return directory.path;
 }
 
+/// A client that passes requests to [_inner] and records whether it was
+/// closed.
+class _SpyClient extends http.BaseClient {
+  _SpyClient(this._inner);
+
+  final http.Client _inner;
+
+  /// Whether [close] was called.
+  bool closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _inner.send(request);
+
+  @override
+  void close() {
+    closed = true;
+    _inner.close();
+  }
+}
+
 /// Runs the application with [arguments] and captures its output.
-Future<_Run> _run(List<String> arguments) async {
+///
+/// Network requests go to [client], which fails the test if none is given.
+Future<_Run> _run(List<String> arguments, {http.Client? client}) async {
   final out = StringBuffer();
   final err = StringBuffer();
-  final exitCode = await runCli(arguments, out: out, err: err);
+  final exitCode = await runCli(
+    arguments,
+    out: out,
+    err: err,
+    createHttpClient: () =>
+        client ??
+        MockClient((request) async => fail('Unexpected request to $request')),
+  );
   return (exitCode: exitCode, out: out.toString(), err: err.toString());
 }
+
+/// A client that answers every request with [body] and [statusCode].
+http.Client _answering(String body, {int statusCode = 200}) => MockClient(
+  (request) async => http.Response.bytes(utf8.encode(body), statusCode),
+);
+
+/// The recorded iTunes response with two songs by Frizk.
+final _recordedSearch = File('test/fixtures/itunes_search_frizk.json')
+    .readAsStringSync();
 
 /// Creates a catalog directory with the sample tracks imported into it.
 Future<String> _catalogWithSamples() async {
@@ -129,6 +171,76 @@ void main() {
 
       expect(run.exitCode, exitDataError);
       expect(run.err, contains('is not valid JSON'));
+    });
+  });
+
+  group('runCli search', () {
+    test('prints the songs found', () async {
+      final run = await _run([
+        'search',
+        'frizk',
+      ], client: _answering(_recordedSearch));
+
+      expect(run.exitCode, exitSuccess);
+      expect(run.out.trim().split('\n'), [
+        'All My Fellas — Frizk (All My Fellas - Single, 2023) 2:21',
+        'not askin 4 much — Frizk (not askin 4 much - Single, 2024) 2:13',
+      ]);
+    });
+
+    test('adds the songs found to the catalog with --save', () async {
+      final data = await _catalogWithSamples();
+
+      final run = await _run([
+        '--data',
+        data,
+        'search',
+        '--save',
+        'frizk',
+      ], client: _answering(_recordedSearch));
+
+      expect(run.out, contains('Saved 2 songs.'));
+      final ids = (await JsonTrackStore(data).load()).map((track) => track.id);
+      expect(ids, hasLength(13));
+      expect(ids, containsAll(['itunes:1707979081', 'itunes:1743981110']));
+    });
+
+    test('reports a connection failure and closes the client', () async {
+      final client = _SpyClient(
+        MockClient(
+          (request) async =>
+              throw http.ClientException('Connection failed', request.url),
+        ),
+      );
+
+      final run = await _run(['search', 'frizk'], client: client);
+
+      expect(run.exitCode, exitUnavailable);
+      expect(
+        run.err,
+        'Error: cannot reach itunes.apple.com: Connection failed\n',
+      );
+      expect(client.closed, isTrue);
+    });
+
+    test('reports an error status', () async {
+      final run = await _run([
+        'search',
+        'frizk',
+      ], client: _answering('', statusCode: 503));
+
+      expect(run.exitCode, exitUnavailable);
+      expect(run.err, 'Error: itunes.apple.com answered with status 503\n');
+    });
+
+    test('reports an invalid response body', () async {
+      final run = await _run([
+        'search',
+        'frizk',
+      ], client: _answering('<html>Maintenance</html>'));
+
+      expect(run.exitCode, exitDataError);
+      expect(run.err, startsWith('Error: iTunes sent an invalid response: '));
     });
   });
 }
