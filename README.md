@@ -22,6 +22,7 @@
 ```txt
 trad/
 ├── bin/
+│   ├── server.dart                    # Точка входу сервісу: лише exitCode = await runServerCli(...)
 │   └── trad.dart                      # Точка входу: лише exitCode = await runCli(...)
 ├── example/
 │   ├── lab2_demo.dart                 # Демонстрації ЛБ2 (розділи 1–11)
@@ -41,6 +42,9 @@ trad/
 │       │   └── track.dart             # Додано toJson і fromJson
 │       ├── net/
 │       │   └── itunes_search.dart     # ItunesSearch: запити до iTunes Search API
+│       ├── server/
+│       │   ├── serve.dart             # serveTrackApi, runServerCli
+│       │   └── track_api.dart         # TrackApi: маршрути, requestLogger
 │       └── storage/
 │           ├── csv_import.dart        # readTextLines, importTrackCsv
 │           └── json_track_store.dart  # JsonTrackStore: файл tracks.json
@@ -51,6 +55,7 @@ trad/
     │   └── itunes_search_frizk.json   # Справжня відповідь iTunes для тестів
     ├── itunes_search_test.dart        # Клієнт iTunes з підміненою мережею
     ├── json_track_store_test.dart     # Збереження та завантаження
+    ├── track_api_test.dart            # Обробники HTTP-сервісу, сервер на порту 0
     └── track_json_test.dart           # toJson і fromJson
 ```
 
@@ -519,8 +524,8 @@ UTF-8 явно: `utf8.decode(response.bodyBytes)`. Поля читаються �
 (`lib/src/io_client.dart`): `IOClient` загортає `SocketException` у виняток, який є 
 водночас `ClientException` і `SocketException`. Тому одне `on http.ClientException` 
 ловить збої з'єднання, які кидає `IOClient`, а причину від ОС видно через 
-`SocketException.osError`. Перевищення часу очікування — окремий 
-`TimeoutException` від `Future.timeout`.
+`SocketException.osError`. Перевищення часу очікування — окремий `TimeoutException` 
+від `Future.timeout`.
 
 У тестах мережу підмінено `MockClient` з `package:http/testing.dart`. Справжню 
 відповідь iTunes на перевірочний запит збережено у 
@@ -564,6 +569,189 @@ Saved 2 songs. The catalog in build/search-data/tracks.json has 2 tracks.
 Error: cannot reach itunes.apple.com: Connection failed (Cannot assign requested address)
 > echo $?
 69
+```
+
+### HTTP-сервіс
+
+Сервіс на базі `shelf` і `shelf_router` надає доступ до того самого каталогу 
+`tracks.json`, з яким працює консольний застосунок. Запуск:
+
+```sh
+dart run bin/server.dart --data data --port 8080
+```
+
+| Маршрут           | Відповіді                                                                         |
+| :---------------- | :-------------------------------------------------------------------------------- |
+| `GET /items`      | 200 — масив треків; фільтри `artist`, `genre`, `limit`; 400 — некоректний фільтр  |
+| `GET /items/<id>` | 200 — трек; 404 — треку з таким id немає                                          |
+| `POST /items`     | 201 — трек додано, заголовок `location`; 400 — некоректне тіло; 409 — id зайнятий |
+| Будь-який інший   | 404 у форматі JSON                                                                |
+
+Обробники лежать у `lib/src/server/track_api.dart` (клас `TrackApi`), а 
+`bin/server.dart` лише запускає сервер. Рішення:
+
+- Усі відповіді, зокрема помилки, — JSON із заголовком 
+  `content-type: application/json; charset=utf-8` і тілом, закодованим в UTF-8. 
+  Помилки мають вигляд `{"error": "<повідомлення>"}`. Невідомий маршрут теж отримує 
+  JSON: `Router` створено з власним `notFoundHandler`.
+- `shelf_router` зіставляє маршрут із `request.url.path`, а цей шлях лишається 
+  закодованим (`shelf_router` 1.1.5, `lib/src/router.dart` і 
+  `lib/src/router_entry.dart`). Тому id `Forgotten Arcade:Bitrate` приходить у 
+  параметр як `Forgotten%20Arcade:Bitrate`, і обробник декодує його 
+  `Uri.decodeComponent`. Заголовок `location` навпаки кодує id через 
+  `Uri.encodeComponent`.
+- `POST /items` читає тіло як UTF-8 і перетворює його через `Track.fromJson`. 
+  Синтаксична помилка JSON і неправильна структура однаково дають 
+  `FormatException`, тож обидві обробляє одне `on FormatException` і відповідає 400 
+  з позицією або назвою поля. Після розбору трек перевіряється `validateTrack`, як 
+  і під час імпорту CSV.
+- Доданий трек зберігається у файл, тож `trad list` одразу його бачить. Два запити 
+  можуть змінити каталог одночасно, тому кожне збереження чекає на завершення 
+  попереднього. Тест перевіряє, що збереження не перекриваються; без цього 
+  очікування він не проходить.
+- Проміжний обробник журналювання `requestLogger` написано власноруч, а не взято 
+  `logRequests` з `shelf`: він пише в передану функцію, тож тест перевіряє рядки 
+  журналу. Middleware загортає обробник, вимірює час і записує метод, шлях і код 
+  відповіді, а для обробника, що кинув виняток, — `failed`.
+
+Тести викликають обробник напряму об'єктами `Request`, без мережі. Один тест 
+запускає справжній сервер на порту 0 (вільний порт обирає ОС) і звертається до 
+нього через `package:http`. У `test/track_api_test.dart` три змінні оголошено 
+`late`: їх заново створює `setUp` перед кожним тестом, тож кожен тест отримує 
+власний каталог.
+
+Приклад роботи 10.12.2026. Каталог заповнено командою 
+`trad import example/tracks.csv`, сервер запущено в окремому процесі, а запити 
+надіслано `curl -s -i`. Заголовки `x-powered-by`, `x-frame-options`, 
+`x-xss-protection` і `x-content-type-options` додає сам `shelf`:
+
+```ps
+> curl 'localhost:8089/items?artist=frizk&limit=2'
+HTTP/1.1 200 OK
+x-powered-by: Dart with package:shelf
+date: Thu, 10 Dec 2026 09:44:23 GMT
+content-length: 382
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+[{"id":"ALL MY FELLAS:ALL MY FELLAS","trackName":"ALL MY FELLAS","albumName":"ALL MY FELLAS","artists":["Frizk"],"releaseDate":"2023-09-19T00:00:00.000","durationMs":141334,"genre":"soundtrack"},{"id":"Forgotten Arcade:Bitrate","trackName":"Bitrate","albumName":"Forgotten Arcade","artists":["Frizk"],"releaseDate":"2023-10-27T00:00:00.000","durationMs":88285,"genre":"soundtrack"}]
+
+> curl 'localhost:8089/items/Forgotten%20Arcade:Bitrate'
+HTTP/1.1 200 OK
+x-powered-by: Dart with package:shelf
+date: Thu, 10 Dec 2026 09:44:23 GMT
+content-length: 186
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"id":"Forgotten Arcade:Bitrate","trackName":"Bitrate","albumName":"Forgotten Arcade","artists":["Frizk"],"releaseDate":"2023-10-27T00:00:00.000","durationMs":88285,"genre":"soundtrack"}
+
+> curl 'localhost:8089/items/missing'
+HTTP/1.1 404 Not Found
+x-powered-by: Dart with package:shelf
+date: Thu, 10 Dec 2026 09:44:23 GMT
+content-length: 40
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"error":"No track with id \"missing\""}
+
+> curl 'localhost:8089/items?limit=zero'
+HTTP/1.1 400 Bad Request
+x-powered-by: Dart with package:shelf
+date: Thu, 10 Dec 2026 09:44:23 GMT
+content-length: 80
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"error":"Query parameter \"limit\" must be a positive integer, found \"zero\""}
+
+> curl '-X' 'POST' 'localhost:8089/items' '--data' '{"id":"itunes:1707979081","trackName":"All My Fellas","albumName":"All My Fellas - Single","artists":["Frizk"],"releaseDate":"2023-09-19T12:00:00.000Z","durationMs":141335,"genre":"electronic"}'
+HTTP/1.1 201 Created
+x-powered-by: Dart with package:shelf
+location: /items/itunes%3A1707979081
+date: Thu, 10 Dec 2026 09:44:23 GMT
+content-length: 193
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"id":"itunes:1707979081","trackName":"All My Fellas","albumName":"All My Fellas - Single","artists":["Frizk"],"releaseDate":"2023-09-19T12:00:00.000Z","durationMs":141335,"genre":"electronic"}
+
+> curl '-X' 'POST' 'localhost:8089/items' '--data' '{"id":"itunes:1707979081","trackName":"All My Fellas","albumName":"All My Fellas - Single","artists":["Frizk"],"releaseDate":"2023-09-19T12:00:00.000Z","durationMs":141335,"genre":"electronic"}'
+HTTP/1.1 409 Conflict
+x-powered-by: Dart with package:shelf
+date: Thu, 10 Dec 2026 09:44:23 GMT
+content-length: 64
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"error":"A track with id \"itunes:1707979081\" already exists"}
+
+> curl '-X' 'POST' 'localhost:8089/items' '--data' '{"id":"x","trackName":"T"}'
+HTTP/1.1 400 Bad Request
+x-powered-by: Dart with package:shelf
+date: Thu, 10 Dec 2026 09:44:23 GMT
+content-length: 57
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"error":"Invalid track: Field \"albumName\" is missing"}
+
+> curl '-X' 'POST' 'localhost:8089/items' '--data' '{"id": '
+HTTP/1.1 400 Bad Request
+x-powered-by: Dart with package:shelf
+date: Thu, 10 Dec 2026 09:44:23 GMT
+content-length: 65
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"error":"Invalid track: Unexpected end of input at character 8"}
+
+> curl 'localhost:8089/nothing'
+HTTP/1.1 404 Not Found
+x-powered-by: Dart with package:shelf
+date: Thu, 10 Dec 2026 09:44:23 GMT
+content-length: 37
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"error":"No route for GET /nothing"}
+```
+
+Вивід сервера за той самий час. Перший рядок журналу — запит скрипта, який чекав, 
+поки сервер почне відповідати:
+
+```ps
+> build/server -d build/server-demo -p 8089
+Serving 11 tracks from build/server-demo/tracks.json at http://127.0.0.1:8089
+GET /items -> 200 (0 ms)
+GET /items?artist=frizk&limit=2 -> 200 (0 ms)
+GET /items/Forgotten%20Arcade:Bitrate -> 200 (0 ms)
+GET /items/missing -> 404 (0 ms)
+GET /items?limit=zero -> 400 (0 ms)
+POST /items -> 201 (1 ms)
+POST /items -> 409 (0 ms)
+POST /items -> 400 (0 ms)
+POST /items -> 400 (0 ms)
+GET /nothing -> 404 (0 ms)
 ```
 
 ## Лабораторна робота №3. Асинхронна та паралельна обробка даних
