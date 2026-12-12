@@ -28,6 +28,11 @@
   `serveTrackApi`, `runServerCli` and the `bin/server.dart` entry point.
 - Add the `args`, `http`, `shelf` and `shelf_router` dependencies; `path` is now 
   used.
+- A failed write to the output no longer crashes `trad` or the server. When the 
+  reader of a pipe has exited, as in `trad list | head -1`, `trad` ends quietly 
+  with the new exit code `exitBrokenPipe` (141); any other failed write, such as to 
+  a full disk, is reported on standard error with code 74. A running server goes on 
+  serving requests.
 - Add `example/large_file_demo.dart`, which compares the memory used by `openRead` 
   and `readAsLines`.
 

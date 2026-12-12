@@ -62,8 +62,10 @@ trad/
 │   └── src/
 │       ├── catalog_reports.dart       # Метрики каталогу, категорії, звіт виконавця
 │       ├── cli/
-│       │   ├── cli.dart               # runCli і коди завершення
-│       │   └── commands.dart          # CommandRunner, команди list, import, search
+│       │   ├── cli.dart               # runCli
+│       │   ├── commands.dart          # CommandRunner, команди list, import, search
+│       │   ├── exit_codes.dart        # Коди завершення
+│       │   └── output_guard.dart      # OutputGuard: помилки запису у вивід
 │       ├── json_fields.dart           # Перевірене читання полів JSON
 │       ├── sample_data.dart           # Зразкові рядки CSV, validSampleTracks
 │       ├── models/
@@ -83,6 +85,8 @@ trad/
     │   └── itunes_search_frizk.json   # Справжня відповідь iTunes для тестів
     ├── itunes_search_test.dart        # Клієнт iTunes з підміненою мережею
     ├── json_track_store_test.dart     # Збереження та завантаження
+    ├── support/
+    │   └── failing_output.dart        # Підмінений вивід, запис у який не вдається
     ├── track_api_test.dart            # Обробники HTTP-сервісу, сервер на порту 0
     └── track_json_test.dart           # toJson і fromJson
 ```
@@ -531,15 +535,16 @@ void main() => print('maxRss at start of main: ${(ProcessInfo.maxRss / 1048576).
 Результати йдуть у stdout, а помилки та діагностика `--verbose` — у stderr. Тому 
 вивід `list` можна передавати іншій програмі, і повідомлення до нього не 
 потраплять. Помилки виводяться повідомленням, а не трасуванням стека, і кожен вид 
-має свій код завершення (значення взято з BSD `sysexits.h`):
+має свій код завершення (значення взято з BSD `sysexits.h`, крім 141):
 
-| Код | Константа         | Коли                                                        |
-| --: | :---------------- | :---------------------------------------------------------- |
-|   0 | `exitSuccess`     | Успіх, зокрема `--help`                                     |
-|  64 | `exitUsage`       | `UsageException`: невідома команда, некоректна опція        |
-|  65 | `exitDataError`   | `FormatException`: зіпсований `tracks.json`                 |
-|  69 | `exitUnavailable` | Зовнішній сервіс недоступний або відповів кодом помилки     |
-|  74 | `exitIoError`     | `FileSystemException`: файл неможливо прочитати чи записати |
+| Код | Константа         | Коли                                                                             |
+| --: | :---------------- | :------------------------------------------------------------------------------- |
+|   0 | `exitSuccess`     | Успіх, зокрема `--help`                                                          |
+|  64 | `exitUsage`       | `UsageException`: невідома команда, некоректна опція                             |
+|  65 | `exitDataError`   | `FormatException`: зіпсований `tracks.json`                                      |
+|  69 | `exitUnavailable` | Зовнішній сервіс недоступний або відповів кодом помилки                          |
+|  74 | `exitIoError`     | `FileSystemException`: файл неможливо прочитати чи записати або вивід — записати |
+| 141 | `exitBrokenPipe`  | Читач виводу завершився раніше, як `head` у `trad list \| head -1`               |
 
 Рядки CSV, які не вдалося імпортувати, не вважаються помилкою застосунку: команда 
 завершується з кодом 0 і повідомляє їхню кількість, а з `--verbose` — номер і 
@@ -885,6 +890,120 @@ POST /items -> 400 (0 ms)
 GET /nothing -> 404 (0 ms)
 ```
 
+### Помилки запису у вивід
+
+Під час вимірювань команда `build/trad list -d build/timing-data | head -3` вивела 
+три рядки, а потім завершилася необробленим винятком 
+`FileSystemException: writeFrom failed, path = '' (OS Error: Broken pipe, errno = 32)` 
+з кодом 255: `head` закрив канал, поки `trad` ще писав. Так само падав сервер, якщо 
+його `stdout` закрито ще до запуску: на першому ж рядку журналу.
+
+Причину видно в коді SDK (`lib/io/stdio.dart` і `lib/io/io_sink.dart`, Dart 
+3.14.0). `stdout` пише синхронно, але помилку запису не кидає: вона надходить лише 
+в майбутнє `IOSink.done`. Його ніхто не слухав, тож помилка лишалася необробленою і 
+зупиняла програму. Це відома поведінка SDK: звіти 
+[dart-lang/sdk#42989](https://github.com/dart-lang/sdk/issues/42989) і 
+[#54911](https://github.com/dart-lang/sdk/issues/54911) досі відкриті, а учасники 
+команди Dart радять обробляти помилки `stdout.done`. Так само робить і сам Flutter: 
+`Stdio` у `flutter_tools/lib/src/base/io.dart` слухає `done` і `stdout`, і 
+`stderr`. Той самий шлях проходить запис на переповнений диск, і `/dev/full` 
+відтворює його щоразу. До виправлення:
+
+```ps
+> dart run bin/trad.dart list -d build/pipe-data > /dev/full; echo "[exit $?]"
+Unhandled exception:
+FileSystemException: writeFrom failed, path = '' (OS Error: No space left on device, errno = 28)
+#0      _RandomAccessFile.writeFromSync (dart:io/file_impl.dart:999:7)
+#1      _StdConsumer.addStream.<anonymous closure> (dart:io/stdio.dart:328:17)
+#2      Zone.runUnaryGuarded (dart:async/zone.dart:486:14)
+#3      _BufferingStreamSubscription._sendData (dart:async/stream_impl.dart:381:11)
+#4      _BufferingStreamSubscription._add (dart:async/stream_impl.dart:312:7)
+#5      _SyncStreamControllerDispatch._sendData (dart:async/stream_controller.dart:798:19)
+#6      _StreamController._add (dart:async/stream_controller.dart:663:7)
+#7      _StreamController.add (dart:async/stream_controller.dart:618:5)
+#8      _StreamSinkImpl.add (dart:io/io_sink.dart:155:17)
+#9      _IOSinkImpl.write (dart:io/io_sink.dart:293:5)
+#10     _StdSink.writeln (dart:io/stdio.dart:444:13)
+#11     TradCommand.writeTrack (package:trad/src/cli/commands.dart:99:9)
+#12     ListCommand.run (package:trad/src/cli/commands.dart:156:7)
+<asynchronous suspension>
+#13     CommandRunner.runCommand (package:args/command_runner.dart:212:13)
+<asynchronous suspension>
+#14     runCli (package:trad/src/cli/cli.dart:54:12)
+<asynchronous suspension>
+#15     main (file:///home/yehor/Projects/nure/dart/lab/bin/trad.dart:9:14)
+<asynchronous suspension>
+[exit 255]
+```
+
+Виправлення — клас `OutputGuard` у `lib/src/cli/output_guard.dart`:
+
+- Від самого початку він слухає `done` обох потоків, `stdout` і `stderr`. Без цього 
+  помилка, що надійшла раніше, ніж програма почала чекати на вивід, однаково 
+  лишається необробленою; це перевірено окремою програмою.
+- Читач, який закрив канал, просто прочитав досить, тож про це не повідомляється, а 
+  код завершення — 141 (`exitBrokenPipe`): 128 плюс номер `SIGPIPE` (13), як у 
+  програми, яку вбив цей сигнал. Віртуальна машина Dart від `SIGPIPE` не 
+  завершується, тому код встановлює сама програма, і скрипт із `set -o pipefail` 
+  бачить, що вивід обірвано. Так само зроблено в Shorebird CLI 
+  ([shorebirdtech/shorebird#4097](https://github.com/shorebirdtech/shorebird/pull/4097)).
+- Закритий канал розпізнається за номером помилки ОС: 32 (`EPIPE`) на Linux і 
+  macOS, 109 (`ERROR_BROKEN_PIPE`) або 232 (`ERROR_NO_DATA`) на Windows. На Windows 
+  32 означає порушення спільного доступу, тому перевірка залежить від платформи. 
+  Число для Linux узято з `/usr/include/asm-generic/errno-base.h`, для macOS — зі 
+  сторінки `intro(2)`, для Windows — з документації Microsoft; на macOS і Windows 
+  поведінку не перевірено.
+- Будь-яка інша помилка запису, наприклад на переповнений диск, виводиться одним 
+  рядком у `stderr`, а код завершення — 74 (`exitIoError`). Помилку запису в сам 
+  `stderr` повідомити нікуди, тому її ігнорують.
+- Щоб вибрати код завершення, `runCli` наприкінці закриває вивід. `IOSink.close` 
+  повертає те саме майбутнє `done`: воно завершується, коли записано весь вивід, 
+  або завершується помилкою невдалого запису, коли б вона не сталася. `flush` для 
+  цього не підходить: якщо помилка вже сталася, його майбутнє не завершується 
+  взагалі (перевірено).
+- Запущений сервер вивід не закриває: якщо журнал записати не вдається, сервер далі 
+  відповідає на запити. `server --help` закриває вивід і завершується з тими самими 
+  кодами, що й `trad`.
+
+Відкинуті варіанти:
+
+- `runZonedGuarded` навколо застосунку: у #54911 він ловив помилку не завжди, а 
+  заразом перехоплював би й інші, не пов'язані помилки.
+- Виклик `exit(141)` просто в обробнику помилки, як у Shorebird CLI. 
+  `search --save` спершу виводить пісні, а потім зберігає каталог, і помилка 
+  надходить, поки команда завантажує й зберігає каталог, тож такий вихід скасував 
+  би збереження. Натомість команда доходить до кінця, і лише потім обирається код 
+  завершення.
+- Ігнорувати всі помилки запису: переповнений диск пройшов би непомітно з кодом 0.
+
+Після виправлення:
+
+```ps
+> set -o pipefail; dart run bin/trad.dart list -d build/pipe-data | head -3; echo "[exit $?]"
+ALL MY FELLAS — Frizk (ALL MY FELLAS, 2023) 2:21
+Bitrate — Frizk (Forgotten Arcade, 2023) 1:28
+I Feel Alive — Frizk (Forgotten Arcade, 2023) 2:36
+[exit 141]
+```
+
+```ps
+> dart run bin/trad.dart list -d build/pipe-data > /dev/full; echo "[exit $?]"
+Error: cannot write the output: writeFrom failed (No space left on device)
+[exit 74]
+```
+
+Тести передають у `runCli` і `runServerCli` справжній `IOSink` над `FailingOutput` 
+з `test/support/failing_output.dart`. Як і споживач за `stdout`, `FailingOutput` 
+повідомляє про невдалий запис лише через майбутнє `addStream`. Тести перевіряють 
+код 141 без повідомлення, код 74 з повідомленням, `stderr`, у який теж не можна 
+писати, збереження пісень під час `search --save` з обірваним виводом і повний 
+вивід у файл, який `runCli` закриває. Якщо прибрати будь-яку з трьох частин 
+`OutputGuard` (слухача `stdout`, слухача `stderr` або закриття виводу), падає 
+щонайменше один тест. Скомпільовані `build/trad` і `build/server` перевірено також 
+на каналі, кінець для читання якого закрито до запуску, зокрема коли в нього 
+спрямовано і `stdout`, і `stderr`: обидва завершилися з кодом 141 без повідомлень, 
+а запущений сервер і далі відповідав на запити кодами 200 і 404.
+
 ### Компіляція та час запуску
 
 ```ps
@@ -938,12 +1057,12 @@ No issues found!
 
 ```ps
 > dart format .
-Formatted 42 files (0 changed) in 0.07 seconds.
+Formatted 45 files (0 changed) in 0.15 seconds.
 ```
 
 ```ps
 > dart test
-00:01 +90: All tests passed!
+00:01 +97: All tests passed!
 ```
 
 ```ps
@@ -960,7 +1079,7 @@ Found 0 warnings and 0 errors.
 
 1. `dart analyze` не дає жодного зауваження (див. вище).
 2. `dart format .` не змінює жодного файлу.
-3. `dart test`: 90 тестів проходять. Серіалізацію покриває `track_json_test.dart`, 
+3. `dart test`: 97 тестів проходять. Серіалізацію покриває `track_json_test.dart`, 
    сховище — `json_track_store_test.dart` і `csv_import_test.dart`, розбір 
    аргументів — `cli_test.dart`, HTTP-сервіс — `track_api_test.dart`. Мережу в 
    `itunes_search_test.dart` і `cli_test.dart` замінює `MockClient`.
