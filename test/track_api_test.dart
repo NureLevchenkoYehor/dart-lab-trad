@@ -7,6 +7,8 @@ import 'package:shelf/shelf.dart';
 import 'package:test/test.dart';
 import 'package:trad/trad.dart';
 
+import 'support/failing_output.dart';
+
 /// A track in the format of the API that is not among the sample tracks.
 Map<String, Object?> _newTrackJson({String id = 'itunes:1707979081'}) => {
   'id': id,
@@ -254,6 +256,32 @@ void main() {
 
       expect(exitCode, exitUsage);
       expect(err.toString(), startsWith('--port must be a number'));
+    });
+
+    test('ends quietly when the reader of the usage has gone away', () async {
+      final err = StringBuffer();
+
+      final exitCode = await runServerCli(
+        ['--help'],
+        out: IOSink(FailingOutput(brokenPipe)),
+        err: err,
+      );
+
+      expect(exitCode, exitBrokenPipe);
+      expect(err.toString(), isEmpty);
+    });
+
+    test('reports usage that cannot be written', () async {
+      final err = StringBuffer();
+
+      final exitCode = await runServerCli(
+        ['--help'],
+        out: IOSink(FailingOutput(noSpaceLeft)),
+        err: err,
+      );
+
+      expect(exitCode, exitIoError);
+      expect(err.toString(), startsWith('Error: cannot write the output:'));
     });
   });
 }

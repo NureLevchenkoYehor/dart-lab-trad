@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:trad/trad.dart';
 
+import 'support/failing_output.dart';
+
 /// The outcome of one run of the application.
 typedef _Run = ({int exitCode, String out, String err});
 
@@ -172,6 +174,67 @@ void main() {
       expect(run.exitCode, exitDataError);
       expect(run.err, contains('is not valid JSON'));
     });
+
+    test('ends quietly when the reader of the output has gone away', () async {
+      final data = await _catalogWithSamples();
+      final err = StringBuffer();
+
+      final exitCode = await runCli(
+        ['--data', data, 'list'],
+        out: IOSink(FailingOutput(brokenPipe)),
+        err: err,
+      );
+
+      expect(exitCode, exitBrokenPipe);
+      expect(err.toString(), isEmpty);
+    });
+
+    test('survives an error output that cannot be written', () async {
+      final data = await _temporaryDirectory();
+
+      final exitCode = await runCli(
+        ['--data', data, 'import', p.join(data, 'missing.csv')],
+        out: StringBuffer(),
+        err: IOSink(FailingOutput(brokenPipe)),
+      );
+
+      expect(exitCode, exitIoError);
+    });
+
+    test('reports output that cannot be written', () async {
+      final data = await _catalogWithSamples();
+      final err = StringBuffer();
+
+      final exitCode = await runCli(
+        ['--data', data, 'list'],
+        out: IOSink(FailingOutput(noSpaceLeft)),
+        err: err,
+      );
+
+      expect(exitCode, exitIoError);
+      expect(
+        err.toString(),
+        'Error: cannot write the output: '
+        'writeFrom failed (No space left on device)\n',
+      );
+    });
+
+    test('closes an output sink after writing all of the output', () async {
+      final data = await _catalogWithSamples();
+      final file = File(p.join(data, 'list.txt'));
+
+      final exitCode = await runCli([
+        '--data',
+        data,
+        'list',
+      ], out: file.openWrite());
+
+      expect(exitCode, exitSuccess);
+      expect(
+        await file.readAsString(),
+        (await _run(['--data', data, 'list'])).out,
+      );
+    });
   });
 
   group('runCli search', () {
@@ -203,6 +266,23 @@ void main() {
       final ids = (await JsonTrackStore(data).load()).map((track) => track.id);
       expect(ids, hasLength(13));
       expect(ids, containsAll(['itunes:1707979081', 'itunes:1743981110']));
+    });
+
+    test('saves the songs found even if the output is cut short', () async {
+      final data = await _catalogWithSamples();
+      final err = StringBuffer();
+
+      final exitCode = await runCli(
+        ['--data', data, 'search', '--save', 'frizk'],
+        out: IOSink(FailingOutput(brokenPipe)),
+        err: err,
+        createHttpClient: () => _answering(_recordedSearch),
+      );
+
+      expect(exitCode, exitBrokenPipe);
+      expect(err.toString(), isEmpty);
+      final ids = (await JsonTrackStore(data).load()).map((track) => track.id);
+      expect(ids, hasLength(13));
     });
 
     test('reports a connection failure and closes the client', () async {
