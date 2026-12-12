@@ -103,16 +103,17 @@ trad/
 `test` належить до `dev_dependencies`, бо потрібен лише під час розробки: його 
 імпортують файли з `test/`, але не код із `lib/` чи `bin/`. Готовому застосунку він 
 не потрібен. Pub ігнорує `dev_dependencies` пакетів, від яких залежать інші пакети, 
-тому пакет, що залежатиме від `trad`, не отримає ні `test`, ні 34 пакети, які 
+тому пакет, що залежатиме від `trad`, не отримає ні `test`, ні 33 пакети, які 
 `test` тягне за собою. Те саме стосується `lints`: правила аналізу потрібні лише 
 розробникам.
 
 ### Дерево залежностей
 
-`pubspec.lock` фіксує 53 пакети: 7 прямих (5 у `dependencies` і 2 у 
-`dev_dependencies`) і 46 транзитивних. Для виконання застосунку потрібні 17 
-пакетів: 5 прямих і 12 транзитивних. Решта 34 транзитивні пакети потрібні лише для 
-`test`. Дерево без `dev_dependencies`:
+Після оновлення 12.12.2026 `pubspec.lock` фіксує 52 пакети: 7 прямих (5 у 
+`dependencies` і 2 у `dev_dependencies`) і 45 транзитивних. Для виконання 
+застосунку потрібні 17 пакетів: 5 прямих і 12 транзитивних. Решта 33 транзитивні 
+пакети потрібні лише для `test`. До оновлення пакетів було 53, а для `test` — 34: 
+`test` 1.34.0 більше не залежить від `node_preamble`. Дерево без `dev_dependencies`:
 
 ```ps
 > dart pub deps --no-dev
@@ -120,11 +121,11 @@ Dart SDK 3.14.0
 Flutter SDK 3.50.1
 trad 0.3.0
 ├── args 2.7.0
-├── http 1.6.0
+├── http 1.7.0
 │   ├── async 2.13.1
 │   │   ├── collection...
 │   │   └── meta...
-│   ├── http_parser 4.1.2
+│   ├── http_parser 4.1.3
 │   │   ├── collection...
 │   │   ├── source_span 1.10.2
 │   │   │   ├── collection...
@@ -214,6 +215,86 @@ all dependencies are up-to-date.
 `web` (через `http`); решта пакетів потрібні тільки для запуску тестів. Після 
 оновлення `dart analyze` не дає зауважень, а всі 39 тестів проходять. Повторна 
 перевірка:
+
+```ps
+> dart pub outdated
+Showing outdated packages.
+[*] indicates versions that are not the latest available.
+
+Found no outdated packages
+```
+
+#### Повторна перевірка 12.12.2026
+
+Перед завершенням роботи перевірку повторено:
+
+```ps
+> dart pub outdated
+Showing outdated packages.
+[*] indicates versions that are not the latest available.
+
+Package Name            Current  Upgradable  Resolvable  Latest  
+
+direct dependencies:   
+http                    *1.6.0   1.7.0       1.7.0       1.7.0   
+
+dev_dependencies:      
+test                    *1.33.0  1.34.0      1.34.0      1.34.0  
+
+transitive dependencies:
+http_parser             *4.1.2   4.1.3       4.1.3       4.1.3   
+
+transitive dev_dependencies:
+shelf_packages_handler  *3.0.2   3.0.3       3.0.3       3.0.3   
+shelf_static            *1.2.0   1.2.1       1.2.1       1.2.1   
+test_api                *0.7.15  0.7.16      0.7.16      0.7.16  
+test_core               *0.6.21  0.6.22      0.6.22      0.6.22  
+
+7 upgradable dependencies are locked (in pubspec.lock) to older versions.
+To update these dependencies, use `dart pub upgrade`.
+```
+
+Застаріли дві прямі залежності, `http` і `test`, і п'ять транзитивних. Обмеження 
+`^1.6.0` і `^1.25.6` у `pubspec.yaml` уже допускають нові версії («Upgradable» 
+збігається з «Latest»), тому `pubspec.yaml` знову не змінювався. Рішення ухвалено 
+за записами нових версій у `CHANGELOG.md` кожного пакета з кешу pub:
+
+- `http` 1.6.0 → 1.7.0, пряма залежність. `IOClient` тепер зберігає регістр 
+  заголовків і не надсилає GET без тіла з `Transfer-Encoding: chunked`; 
+  `RetryClient` отримав колбек `retryDelay`, а в `RetryClient` і `AbortableRequest` 
+  виправлено помилки. Оновлено: це мінорна версія, а проєкт надсилає лише звичайні 
+  GET і POST без `RetryClient` і `AbortableRequest`.
+- `http_parser` 4.1.2 → 4.1.3, через `http` і `shelf`. Зміна, позначена 
+  **BREAKING**: двозначні роки в датах RFC 850 тепер тлумачаться за «правилом 50 
+  років»; решта — виправлення `chunkedCoding` і `MediaType.toString()`. Оновлено: 
+  дат у форматі RFC 850 проєкт не розбирає.
+- `test` 1.33.0 → 1.34.0, пряма залежність у `dev_dependencies`, разом зі своїми 
+  частинами `test_api` 0.7.15 → 0.7.16 і `test_core` 0.6.21 → 0.6.22. Нові функція 
+  `skip`, `globalSetup` і підрахунок нестабільних тестів; якщо `dart test` запускає 
+  AI-агент, за замовчуванням вибирається звіт `failures-only`. Оновлено: мінорна 
+  версія, наявні тести не змінювалися.
+- `shelf_static` 1.2.0 → 1.2.1 і `shelf_packages_handler` 3.0.2 → 3.0.3, через 
+  `test`. Обидва тепер відповідають 404 на шляхи з `.`, `..` і закодованими 
+  роздільниками. Оновлено: виправні (patch) версії.
+
+```ps
+> dart pub upgrade
+Resolving dependencies...
+Downloading packages...
+> http 1.7.0 (was 1.6.0)
+> http_parser 4.1.3 (was 4.1.2)
+> shelf_packages_handler 3.0.3 (was 3.0.2)
+> shelf_static 1.2.1 (was 1.2.0)
+> test 1.34.0 (was 1.33.0)
+> test_api 0.7.16 (was 0.7.15)
+> test_core 0.6.22 (was 0.6.21)
+These packages are no longer being depended on:
+- node_preamble 2.0.2
+Changed 8 dependencies!
+```
+
+Після оновлення `dart analyze` не дає зауважень, а всі 90 тестів проходять. 
+Повторна перевірка:
 
 ```ps
 > dart pub outdated
