@@ -119,7 +119,7 @@ trad/
 > dart pub deps --no-dev
 Dart SDK 3.14.0
 Flutter SDK 3.50.1
-trad 0.3.0
+trad 0.4.0
 ├── args 2.7.0
 ├── http 1.7.0
 │   ├── async 2.13.1

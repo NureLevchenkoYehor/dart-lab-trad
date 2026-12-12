@@ -1,6 +1,6 @@
 name: trad
-description: A music album catalog app.
-version: 0.3.0
+description: A music track catalog with a command-line app and an HTTP service.
+version: 0.4.0
 repository: https://github.com/NureLevchenkoYehor/dart-lab-trad
 
 environment:
