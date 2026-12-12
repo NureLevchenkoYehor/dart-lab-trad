@@ -4,24 +4,9 @@ import 'dart:io';
 import 'package:args/command_runner.dart';
 import 'package:http/http.dart' as http;
 import 'package:trad/src/cli/commands.dart';
+import 'package:trad/src/cli/exit_codes.dart';
+import 'package:trad/src/cli/output_guard.dart';
 import 'package:trad/src/net/itunes_search.dart';
-
-/// The exit code of a successful run.
-const exitSuccess = 0;
-
-/// The exit code for invalid command-line arguments (`EX_USAGE` in BSD
-/// `sysexits.h`).
-const exitUsage = 64;
-
-/// The exit code for input data in the wrong format (`EX_DATAERR`).
-const exitDataError = 65;
-
-/// The exit code for a remote service that cannot be reached or refuses a
-/// request (`EX_UNAVAILABLE`).
-const exitUnavailable = 69;
-
-/// The exit code for a file that cannot be read or written (`EX_IOERR`).
-const exitIoError = 74;
 
 /// Runs the `trad` command-line application with [arguments] and returns
 /// its exit code.
@@ -33,6 +18,13 @@ const exitIoError = 74;
 /// [exitUnavailable] for a remote service that cannot be reached or answers
 /// with an error status, and [exitIoError] for a file that cannot be read or
 /// written.
+///
+/// A failed write to [out] does not crash the program. If the output goes
+/// to a pipe whose reader has exited, as in `trad list | head -1`, the run
+/// ends with [exitBrokenPipe] and no message; any other failed write, such
+/// as to a full disk, is reported on [err] and gives [exitIoError]. To learn
+/// whether every write succeeded, [out] is closed at the end of the run
+/// when it is an [IOSink], such as [stdout].
 ///
 /// Network requests use clients made by [createHttpClient]; tests pass a
 /// fake client so that no real request is sent.
@@ -50,6 +42,17 @@ Future<int> runCli(
     createHttpClient: createHttpClient,
   );
 
+  final guard = OutputGuard(output, errors);
+  return guard.close(await _runCommand(runner, arguments, errors));
+}
+
+/// Runs the command chosen by [arguments] and returns its exit code,
+/// reporting failures on [errors].
+Future<int> _runCommand(
+  TradCommandRunner runner,
+  List<String> arguments,
+  StringSink errors,
+) async {
   try {
     return await runner.run(arguments) ?? exitSuccess;
   } on UsageException catch (e) {
@@ -80,22 +83,9 @@ Future<int> runCli(
     );
     return exitUnavailable;
   } on FileSystemException catch (e) {
-    errors.writeln('Error: ${_describeFileError(e)}');
+    errors.writeln('Error: ${describeFileError(e)}');
     return exitIoError;
   }
-}
-
-/// Describes [error] as its message, the path and the reason given by the
-/// operating system.
-String _describeFileError(FileSystemException error) {
-  final description = StringBuffer(error.message);
-  if (error.path case final path?) {
-    description.write(': $path');
-  }
-  if (error.osError case final osError?) {
-    description.write(' (${osError.message})');
-  }
-  return description.toString();
 }
 
 /// Names the server at [uri] for an error message.

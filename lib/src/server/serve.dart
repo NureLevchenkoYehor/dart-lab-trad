@@ -4,6 +4,8 @@ import 'package:args/args.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:trad/src/cli/cli.dart';
 import 'package:trad/src/cli/commands.dart';
+import 'package:trad/src/cli/exit_codes.dart';
+import 'package:trad/src/cli/output_guard.dart';
 import 'package:trad/src/models/repository.dart';
 import 'package:trad/src/models/track.dart';
 import 'package:trad/src/server/track_api.dart';
@@ -44,6 +46,12 @@ Future<HttpServer> serveTrackApi({
 /// Returns [exitSuccess] once the server is listening; it then runs until
 /// the process is stopped. Messages go to [out] and errors to [err]. The
 /// exit codes are those of [runCli].
+///
+/// A failed write to [out] does not crash the server: a running server
+/// loses its log but goes on serving requests. The failure is reported on
+/// [err] unless the output went to a pipe whose reader has exited. If the
+/// usage printed for `--help` cannot be written, the exit code is that of
+/// [runCli] for the same failure.
 Future<int> runServerCli(
   List<String> arguments, {
   StringSink? out,
@@ -51,6 +59,7 @@ Future<int> runServerCli(
 }) async {
   final output = out ?? stdout;
   final errors = err ?? stderr;
+  final guard = OutputGuard(output, errors);
   final parser = ArgParser()
     ..addOption(
       'data',
@@ -91,7 +100,7 @@ Future<int> runServerCli(
   }
   if (options.flag('help')) {
     writeUsage(output);
-    return exitSuccess;
+    return guard.close(exitSuccess);
   }
 
   final portText = options.option('port') ?? '$defaultServerPort';
