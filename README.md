@@ -1,5 +1,33 @@
 # Trad
 
+Trad — каталог музичних треків. Каталог зберігається у файлі `tracks.json`, і з ним 
+працюють дві програми: консольний застосунок `trad` (перегляд каталогу, імпорт із 
+CSV, пошук в iTunes Search API) і HTTP-сервіс із маршрутами `/items`. Нижче 
+наведено розділи всіх лабораторних робіт, від останньої до першої; зміни версій 
+описує `CHANGELOG.md`.
+
+## Запуск
+
+Потрібен Dart SDK 3.13.3 або новіший (`environment.sdk` у `pubspec.yaml`).
+
+```sh
+dart pub get
+dart run bin/trad.dart import example/tracks.csv     # імпорт CSV у data/tracks.json
+dart run bin/trad.dart list --artist frizk --limit 5
+dart run bin/trad.dart search --limit 3 frizk         # потрібен доступ до мережі
+dart run bin/server.dart --port 8080                  # HTTP-сервіс над тим самим каталогом
+dart test
+```
+
+Каталог за замовчуванням лежить у `data/` (git його ігнорує); інший каталог задає 
+опція `--data`. Довідку виводять `dart run bin/trad.dart --help`, 
+`dart run bin/trad.dart help <команда>` і `dart run bin/server.dart --help`. 
+Демонстрації попередніх робіт запускаються командами 
+`dart run example/lab2_demo.dart`, `dart run example/lab3_demo.dart` і 
+`dart run example/large_file_demo.dart`. Скомпільований застосунок створює 
+`dart compile exe bin/trad.dart -o build/trad`; він запускається як `build/trad` з 
+тими самими аргументами.
+
 ## Лабораторна робота №4. Модульний застосунок: файли, мережа, тестування, HTTP-сервіс
 
 ### Структура пакета
@@ -106,6 +134,28 @@ trad/
 тому пакет, що залежатиме від `trad`, не отримає ні `test`, ні 33 пакети, які 
 `test` тягне за собою. Те саме стосується `lints`: правила аналізу потрібні лише 
 розробникам.
+
+Пакети `path`, `args`, `http`, `test`, `shelf` і `shelf_router` названо в порядку 
+виконання роботи (кроки 3 і 13), тож вибір пакета не був вільним. `path`, `lints` і 
+`test` обґрунтовано в розділі ЛБ1. Для нових пакетів альтернативою були засоби SDK:
+
+- `args` замість ручного розбору `List<String> arguments`. Вручну довелося б писати 
+  довідку, перевірку невідомих опцій, значення за замовчуванням і підкоманди. 
+  `CommandRunner` дає все це, а будь-яку помилку використання повідомляє одним 
+  винятком `UsageException`, тож код завершення 64 встановлюється в одному місці.
+- `http` замість `HttpClient` з `dart:io`. `http.Client` — інтерфейс 
+  (`abstract interface class Client`), тому тести передають замість нього 
+  `MockClient`, а `ItunesSearch` не залежить від справжньої мережі. Для 
+  `HttpClient` підміну довелося б робити через `HttpOverrides` або власну обгортку. 
+  Крім того, запит у `http` — один виклик `get`, а з `HttpClient` треба відкрити 
+  запит, закрити його й зібрати тіло з потоку.
+- `shelf` замість `HttpServer` з `dart:io`. Обробник `HttpServer` пише відповідь у 
+  `HttpResponse` справжнього з'єднання, а обробник `shelf` — це функція `Request` → 
+  `Response` (`typedef Handler`). Тому тести викликають обробники напряму, без 
+  сокета, а журналювання додається як `Middleware` у `Pipeline`.
+- `shelf_router` замість власного розбору методу й `request.url.path` у `switch`. 
+  Маршрути оголошуються методом і шаблоном (`/items/<id>`), а параметр шляху 
+  приходить у `request.params`.
 
 ### Дерево залежностей
 
