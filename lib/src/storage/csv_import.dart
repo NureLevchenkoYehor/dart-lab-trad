@@ -9,9 +9,9 @@ import 'package:trad/src/validation.dart';
 /// reason it was rejected.
 typedef RejectedLine = ({int line, String reason});
 
-/// The outcome of [importTrackCsv]: how many tracks were [added] to the
-/// catalog, how many [updated] a track with the same id, and which lines
-/// were [rejected].
+/// The outcome of [importTrackCsv]: how many tracks were `added` to the
+/// catalog, how many `updated` a track with the same id, and which lines
+/// were `rejected`.
 typedef CsvImportReport = ({
   int added,
   int updated,
