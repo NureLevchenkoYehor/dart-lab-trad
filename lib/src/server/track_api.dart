@@ -36,6 +36,8 @@ Middleware requestLogger(void Function(String message) log) =>
 /// The HTTP API of a track catalog.
 ///
 /// Routes:
+/// - `GET /` lists the routes, so that opening the server in a browser
+///   shows what it offers;
 /// - `GET /items` lists the tracks; the query parameters `artist`, `genre`
 ///   and `limit` filter the list;
 /// - `GET /items/<id>` returns one track, or 404 if there is none;
@@ -62,8 +64,18 @@ class TrackApi {
   /// not.
   Future<void> _lastSave = Future.value();
 
+  /// The routes listed by `GET /`, with the query parameters of
+  /// `GET /items`.
+  static const routes = [
+    'GET /',
+    'GET /items?artist=<name>&genre=<genre>&limit=<count>',
+    'GET /items/<id>',
+    'POST /items',
+  ];
+
   /// The routes of the API.
   Router get router => Router(notFoundHandler: _routeNotFound)
+    ..get('/', _listRoutes)
     ..get('/items', _listTracks)
     ..get('/items/<id>', _getTrack)
     ..post('/items', _addTrack);
@@ -73,6 +85,8 @@ class TrackApi {
       const Pipeline()
           .addMiddleware(requestLogger(log))
           .addHandler(router.call);
+
+  Response _listRoutes(Request request) => _json(200, {'routes': routes});
 
   Response _listTracks(Request request) {
     final query = request.url.queryParameters;

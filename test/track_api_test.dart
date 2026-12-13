@@ -200,6 +200,14 @@ void main() {
     });
   });
 
+  test('lists the routes at the root', () async {
+    final response = await _send(handler, 'GET', '/');
+
+    expect(response.statusCode, 200);
+    expect(response.headers['content-type'], jsonContentType);
+    expect(await _jsonBody(response), {'routes': TrackApi.routes});
+  });
+
   test('answers 404 in JSON to an unknown route', () async {
     final response = await _send(handler, 'DELETE', '/items');
 
