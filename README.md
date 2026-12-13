@@ -718,6 +718,7 @@ dart run bin/server.dart --data data --port 8080
 
 | Маршрут           | Відповіді                                                                         |
 | :---------------- | :-------------------------------------------------------------------------------- |
+| `GET /`           | 200 — перелік маршрутів                                                           |
 | `GET /items`      | 200 — масив треків; фільтри `artist`, `genre`, `limit`; 400 — некоректний фільтр  |
 | `GET /items/<id>` | 200 — трек; 404 — треку з таким id немає                                          |
 | `POST /items`     | 201 — трек додано, заголовок `location`; 400 — некоректне тіло; 409 — id зайнятий |
@@ -890,6 +891,26 @@ POST /items -> 400 (0 ms)
 GET /nothing -> 404 (0 ms)
 ```
 
+Маршрут `GET /` додано 13.12.2026. До того запит до кореня, наприклад відкриття 
+адреси сервера в браузері, отримував 404 `{"error":"No route for GET /"}`, і 
+здавалося, що сервер не працює. Тепер `GET /` повертає перелік маршрутів зі сталої 
+`TrackApi.routes`; тест порівнює відповідь саме з нею. Запит до сервера, запущеного 
+командою `build/server -d build/pipe-data -p 8094`:
+
+```ps
+> curl -i localhost:8094/
+HTTP/1.1 200 OK
+x-powered-by: Dart with package:shelf
+date: Sun, 13 Dec 2026 18:55:40 GMT
+content-length: 107
+x-frame-options: SAMEORIGIN
+content-type: application/json; charset=utf-8
+x-xss-protection: 1; mode=block
+x-content-type-options: nosniff
+
+{"routes":["GET /","GET /items?artist=<name>&genre=<genre>&limit=<count>","GET /items/<id>","POST /items"]}
+```
+
 ### Помилки запису у вивід
 
 Під час вимірювань команда `build/trad list -d build/timing-data | head -3` вивела 
@@ -1057,12 +1078,12 @@ No issues found!
 
 ```ps
 > dart format .
-Formatted 45 files (0 changed) in 0.15 seconds.
+Formatted 45 files (0 changed) in 0.08 seconds.
 ```
 
 ```ps
 > dart test
-00:01 +97: All tests passed!
+00:01 +98: All tests passed!
 ```
 
 ```ps
@@ -1079,7 +1100,7 @@ Found 0 warnings and 0 errors.
 
 1. `dart analyze` не дає жодного зауваження (див. вище).
 2. `dart format .` не змінює жодного файлу.
-3. `dart test`: 97 тестів проходять. Серіалізацію покриває `track_json_test.dart`, 
+3. `dart test`: 98 тестів проходять. Серіалізацію покриває `track_json_test.dart`, 
    сховище — `json_track_store_test.dart` і `csv_import_test.dart`, розбір 
    аргументів — `cli_test.dart`, HTTP-сервіс — `track_api_test.dart`. Мережу в 
    `itunes_search_test.dart` і `cli_test.dart` замінює `MockClient`.

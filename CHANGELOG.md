@@ -23,9 +23,9 @@
   Errors go to standard error, and the exit code follows `sysexits.h`.
 - Add `ItunesSearch`, a client of the iTunes Search API, and `HttpStatusException`, 
   thrown for a response status other than 2xx.
-- Add an HTTP service built on `package:shelf`: `TrackApi` with the `GET /items`, 
-  `GET /items/<id>` and `POST /items` routes, the `requestLogger` middleware, 
-  `serveTrackApi`, `runServerCli` and the `bin/server.dart` entry point.
+- Add an HTTP service built on `package:shelf`: `TrackApi` with the `GET /`, 
+  `GET /items`, `GET /items/<id>` and `POST /items` routes, the `requestLogger` 
+  middleware, `serveTrackApi`, `runServerCli` and the `bin/server.dart` entry point.
 - Add the `args`, `http`, `shelf` and `shelf_router` dependencies; `path` is now 
   used.
 - A failed write to the output no longer crashes `trad` or the server. When the 
