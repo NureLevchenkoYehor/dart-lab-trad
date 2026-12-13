@@ -540,6 +540,7 @@ Global options:
 Available commands:
   import   Import tracks from a CSV file, replacing tracks with the same id.
   list     List the tracks in the catalog.
+  search   Search for songs in the iTunes catalog.
 
 Run "trad help <command>" for more information about a command.
 > echo $?
